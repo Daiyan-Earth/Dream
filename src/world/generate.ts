@@ -1180,7 +1180,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   for (let i = 0; i < 6; i++) {
     const tx = lmDefs.ribbon_fields.x - 16 + i * 7.5;
     const tz = lmDefs.ribbon_fields.z - 6 + i * 11;
-    terraces.push({
+    const terrace = {
       x: tx,
       y: terrainHeightAt(tx, tz),
       z: tz,
@@ -1188,6 +1188,17 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       length: 36 - Math.abs(i - 2.5) * 4,
       height: 1.5,
       cropKind: cropKinds[i % cropKinds.length],
+    };
+    terraces.push(terrace);
+    // Match the visible retaining wall (BoxGeometry(length, height + 1, 0.9)).
+    colliders.push({
+      kind: 'box',
+      x: terrace.x,
+      z: terrace.z,
+      halfW: terrace.length * 0.5,
+      halfD: 0.5,
+      yaw: terrace.yaw,
+      label: 'terrace_wall',
     });
   }
 
@@ -1233,19 +1244,44 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     makeSeat('seat_pond', 'Reedwater Jetty Bench', 'bench', pondX + 26, pondZ - 4, pondX - 18, pondZ + 2, 1),
     makeSeat('seat_wood', 'Mossy Fallen Log', 'log', lmDefs.copper_wood.x + 6, lmDefs.copper_wood.z - 5, lmDefs.copper_wood.x - 18, lmDefs.copper_wood.z + 12, 3),
   ];
+  // Seats and logs are solid world props, while their approach points remain clear.
+  seats.forEach((seat) => {
+    colliders.push(seat.kind === 'log'
+      ? { kind: 'circle', x: seat.x, z: seat.z, radius: 0.55, label: 'fallen_log' }
+      : { kind: 'box', x: seat.x, z: seat.z, halfW: 1.08, halfD: 0.36, yaw: seat.facingYaw, label: 'bench' });
+  });
 
   // Fences & landmark fork cues (blue gate to water, ochre pennants to square, white cairns uphill).
   const fences: FenceSegment[] = [];
   const addFenceRun = (pts: Vec2[], kind: FenceSegment['kind']) => {
     for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const length = Math.hypot(dx, dz);
+      const midX = (a.x + b.x) * 0.5;
+      const midZ = (a.z + b.z) * 0.5;
+      const yaw = Math.atan2(dx, dz);
       fences.push({
-        x1: pts[i].x,
-        y1: terrainHeightAt(pts[i].x, pts[i].z),
-        z1: pts[i].z,
-        x2: pts[i + 1].x,
-        y2: terrainHeightAt(pts[i + 1].x, pts[i + 1].z),
-        z2: pts[i + 1].z,
+        x1: a.x,
+        y1: terrainHeightAt(a.x, a.z),
+        z1: a.z,
+        x2: b.x,
+        y2: terrainHeightAt(b.x, b.z),
+        z2: b.z,
         kind,
+      });
+      // Keep collision aligned with the rendered fence's local +Z axis.
+      const halfThickness = kind === 'stone_wall' ? 0.38 : kind === 'blue_gate' ? 0.2 : 0.16;
+      colliders.push({
+        kind: 'box',
+        x: midX,
+        z: midZ,
+        halfW: halfThickness,
+        halfD: length * 0.5 + 0.12,
+        yaw,
+        label: `fence:${kind}`,
       });
     }
   };
