@@ -1043,19 +1043,51 @@ export class PaintedValleyEngine {
     return best;
   }
 
-  private isPositionClear(x: number, z: number): boolean {
+  private isPositionClear(x: number, z: number, actorRadius = 0.45): boolean {
     if (Math.abs(x) > this.world.halfSize - 18 || Math.abs(z) > this.world.halfSize - 18) return false;
     if (!this.world.isWalkableWater(x, z)) return false;
-
-    return this.obstacleFree(x, z);
+    return this.obstacleFree(x, z, actorRadius);
   }
 
-  private resolveMove(curX: number, curZ: number, nextX: number, nextZ: number): { x: number; z: number } {
-    if (this.isPositionClear(nextX, nextZ)) return { x: nextX, z: nextZ };
-    // Slide along X or Z independently so player glides smoothly around walls & trunks!
-    if (this.isPositionClear(nextX, curZ)) return { x: nextX, z: curZ };
-    if (this.isPositionClear(curX, nextZ)) return { x: curX, z: nextZ };
-    return { x: curX, z: curZ };
+  private resolveMove(
+    curX: number,
+    curZ: number,
+    nextX: number,
+    nextZ: number,
+    actorRadius = 0.45,
+  ): { x: number; z: number } {
+    const dx = nextX - curX;
+    const dz = nextZ - curZ;
+    const distance = Math.hypot(dx, dz);
+    // Sweep the full movement vector to prevent tunnelling through thin rails at high speed.
+    const steps = Math.max(1, Math.ceil(distance / 0.3));
+    let x = curX;
+    let z = curZ;
+
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const candidateX = curX + dx * t;
+      const candidateZ = curZ + dz * t;
+      if (this.isPositionClear(candidateX, candidateZ, actorRadius)) {
+        x = candidateX;
+        z = candidateZ;
+        continue;
+      }
+
+      // Try axis-separated movement from the last safe point to slide along the obstacle.
+      const slideX = this.isPositionClear(candidateX, z, actorRadius);
+      const slideZ = this.isPositionClear(x, candidateZ, actorRadius);
+      if (slideX && slideZ) {
+        if (Math.abs(dx) >= Math.abs(dz)) x = candidateX;
+        else z = candidateZ;
+      } else if (slideX) {
+        x = candidateX;
+      } else if (slideZ) {
+        z = candidateZ;
+      }
+      break;
+    }
+    return { x, z };
   }
 
   private readInput(): InputState {
@@ -1247,6 +1279,7 @@ export class PaintedValleyEngine {
       this.traveler.z,
       this.traveler.x + this.traveler.vx * dt,
       this.traveler.z + this.traveler.vz * dt,
+      0.48,
     );
     this.traveler.x = resolved.x;
     this.traveler.z = resolved.z;
@@ -1319,7 +1352,7 @@ export class PaintedValleyEngine {
 
     const nfx = Math.sin(b.yaw);
     const nfz = Math.cos(b.yaw);
-    const resolved = this.resolveMove(b.x, b.z, b.x + nfx * b.speed * dt, b.z + nfz * b.speed * dt);
+    const resolved = this.resolveMove(b.x, b.z, b.x + nfx * b.speed * dt, b.z + nfz * b.speed * dt, 0.82);
     const moved = Math.hypot(resolved.x - b.x, resolved.z - b.z);
     if (moved < Math.abs(b.speed * dt) * 0.35 && Math.abs(b.speed) > 0.5) {
       b.speed *= 0.25;
