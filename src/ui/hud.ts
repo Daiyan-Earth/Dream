@@ -31,6 +31,8 @@ interface DynamicBindings {
   landmarkSub?: HTMLElement;
   prompt?: HTMLElement;
   touchSitBtn?: HTMLButtonElement;
+  touchBrakeBtn?: HTMLButtonElement;
+  touchRunBtn?: HTMLButtonElement;
   touchMountBtn?: HTMLButtonElement;
   touchBellBtn?: HTMLButtonElement;
   // Pause modal tab dynamic bindings
@@ -112,8 +114,8 @@ export class PaintedValleyHud {
       if (showErr) {
         this.mountShareError();
       }
-      if (snap.isPreview) {
-        this.mountPreviewBanner(hasBackup);
+      if (snap.isPreview && (mode === 'playing' || mode === 'entry')) {
+        this.mountPreviewBanner(hasBackup, mode === 'playing');
       }
 
       if (mode === 'entry') {
@@ -146,10 +148,11 @@ export class PaintedValleyHud {
     this.bind.shareErrorBanner = warn;
   }
 
-  private mountPreviewBanner(hasBackup: boolean) {
-    const banner = document.createElement('div');
-    banner.className = 'pv-preview-banner';
-    const label = document.createElement('span');
+  private mountPreviewBanner(hasBackup: boolean, compact: boolean) {
+    const banner = document.createElement('details');
+    banner.className = compact ? 'pv-preview-banner pv-preview-playing' : 'pv-preview-banner';
+    const label = document.createElement('summary');
+    label.title = 'Open preview options';
     banner.appendChild(label);
     banner.appendChild(
       this.makeBtn('Keep this valley', () => this.engine.keepPreviewValley(), 'pv-btn pv-btn-primary'),
@@ -338,7 +341,19 @@ export class PaintedValleyHud {
     btns.appendChild(sitBtn);
     btns.appendChild(mountBtn);
     btns.appendChild(bellBtn);
-    btns.appendChild(mkTouch('Run', () => this.engine.toggleTouchRun()));
+    const run = mkTouch('Run', () => this.engine.toggleTouchRun());
+    const brake = mkTouch('Brake', () => {});
+    brake.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      brake.setPointerCapture(e.pointerId);
+      this.engine.setTouchBrake(true);
+    });
+    for (const event of ['pointerup','pointercancel','lostpointercapture']) {
+      brake.addEventListener(event, () => this.engine.setTouchBrake(false));
+    }
+    this.bind.touchBrakeBtn = brake;
+    this.bind.touchRunBtn = run;
+    btns.append(run, brake);
     btns.appendChild(mkTouch('Center', () => this.engine.recenterCamera()));
 
     layer.appendChild(stick);
@@ -808,7 +823,7 @@ export class PaintedValleyHud {
     const b = this.bind;
 
     if (b.previewText) {
-      b.previewText.textContent = `Previewing valley ${snap.seed} · ${capitalize(snap.season)} ${formatClockTime(snap.hour)}`;
+      b.previewText.textContent = snap.entered ? `Preview · ${snap.seed}` : `Previewing valley ${snap.seed}`;
     }
     if (b.entryMeta) {
       b.entryMeta.textContent = `Valley ${snap.seed} · ${capitalize(snap.season)} · ${formatClockTime(snap.hour)}`;
@@ -836,11 +851,14 @@ export class PaintedValleyHud {
     if (b.prompt) {
       if (snap.contextPrompt) {
         b.prompt.style.display = '';
+        b.prompt.classList.toggle('pv-key-hint', /^[BE] ·/.test(snap.contextPrompt));
         b.prompt.textContent = snap.contextPrompt;
       } else {
         b.prompt.style.display = 'none';
       }
     }
+    if (b.touchRunBtn) b.touchRunBtn.style.display = !snap.activePreset && snap.mode === 'foot' ? '' : 'none';
+    if (b.touchBrakeBtn) b.touchBrakeBtn.style.display = snap.canRingBell ? '' : 'none';
     if (b.touchSitBtn) {
       b.touchSitBtn.style.display = snap.canSit ? '' : 'none';
       b.touchSitBtn.textContent = snap.mode === 'sitting' ? 'Stand' : 'Sit';

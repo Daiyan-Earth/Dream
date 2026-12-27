@@ -65,6 +65,19 @@ export function villageKit(track: <T extends {dispose():void}>(v:T)=>T) {
       }
     }
     if (b.hasStall) {
+      // Hanging shop badges with a loaf or an apple, visible from the square.
+      const sx = -w*0.84;
+      put(m.iron,sx,3.97,d+0.72,0.12,0.13,1.66);
+      for (const side of [-1,1]) put(m.iron,sx+side*0.25,3.72,d+1.37,0.06,0.52,0.06);
+      put(m.timber,sx,3.12,d+1.37,1.25,0.17,1.25,round).rotation.x=Math.PI/2;
+      put(m.trim,sx,3.12,d+1.46,1.05,0.07,1.05,round).rotation.x=Math.PI/2;
+      if (b.kind==='bakery') {
+        put(m.gold,sx,3.1,d+1.53,0.46,0.24,0.11,fruit);
+        for (const k of [-1,0,1]) put(m.plaster,sx+k*0.16,3.16,d+1.63,0.05,0.17,0.02).rotation.z=-0.4;
+      } else {
+        for (const k of [-1,1]) put(m.red,sx+k*0.09,3.05,d+1.53,0.25,0.29,0.13,fruit);
+        put(m.green,sx+0.1,3.4,d+1.54,0.18,0.084,0.07,fruit).rotation.z=0.55;
+      }
       // Canvas valance, fruit trays and bakery loaves either side of the door.
       const width = b.width*0.72/11;
       for(let i=-5;i<=5;i++) {

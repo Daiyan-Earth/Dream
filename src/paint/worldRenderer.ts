@@ -1974,6 +1974,8 @@ export function buildWorldVisuals(
   const tempColor = new THREE.Color();
   const reedDryColor = new THREE.Color('#7a6a44');
   const updateSeasonColors = (season: Season) => {
+    lilyMat.visible = season !== 'winter';
+    lilyBloomMat.visible = season === 'spring' || season === 'summer';
     const pal = SEASON_PALETTES[season];
     uniforms.uGrassDark.value.copy(pal.grassDark);
     uniforms.uGrassMid.value.copy(pal.grassMid);

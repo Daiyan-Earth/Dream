@@ -194,6 +194,8 @@ export class PaintedValleyEngine {
   private keys = new Set<string>();
   private touchMove = { x: 0, y: 0 };
   private touchRun = false;
+  private touchBrake = false;
+  private presetReturn: EnvironmentState | null = null;
   private pointerOrbit = { active: false, lastX: 0, lastY: 0, pointerId: -1 };
   private pendingOrbitX = 0;
   private pendingOrbitY = 0;
@@ -406,7 +408,7 @@ export class PaintedValleyEngine {
         z: this.world.initialBike.z,
         yaw: this.world.initialBike.yaw,
       };
-      this.activePreset = null;
+      this.leaveScenicView();
       this.snapCameraOpening();
     }
 
@@ -418,6 +420,7 @@ export class PaintedValleyEngine {
   }
 
   private applySaveGame(save: SaveGame) {
+    this.leaveScenicView();
     this.settings = { ...DEFAULT_SETTINGS, ...save.settings };
     this.applyQualityPixelRatio(this.settings.quality);
     this.env.season = save.environment.season;
@@ -579,6 +582,7 @@ export class PaintedValleyEngine {
 
   private clearInputs = () => {
     this.keys.clear();
+    this.touchBrake = false;
     this.touchMove.x = 0;
     this.touchMove.y = 0;
     this.pointerOrbit.active = false;
@@ -610,8 +614,7 @@ export class PaintedValleyEngine {
       return;
     }
     if (code === 'KeyH' && !e.repeat) {
-      this.uiHidden = !this.uiHidden;
-      this.emitHud();
+      this.toggleUiHidden();
       return;
     }
     if (this.paused) return;
@@ -686,6 +689,17 @@ export class PaintedValleyEngine {
     this.releasePresetToOrbit();
   };
 
+  private leaveScenicView() {
+    this.activePreset = null;
+    const saved = this.presetReturn;
+    if (!saved) return;
+    this.presetReturn = null;
+    // Keep animation time continuous while restoring the player's calendar.
+    this.env = { ...saved, elapsed: this.env.elapsed };
+    this.worldVisuals?.updateSeasonColors(this.env.season);
+    this.updateUniformsFromLighting();
+  }
+
   private releasePresetToOrbit() {
     if (!this.activePreset) return;
     const preset = this.presets.find((p) => p.id === this.activePreset);
@@ -704,7 +718,7 @@ export class PaintedValleyEngine {
         this.camDist = clamp(dist, 2.8, 12.5);
       }
     }
-    this.activePreset = null;
+    this.leaveScenicView();
   }
 
   // --- Public API for UI & Controls ---
@@ -713,7 +727,7 @@ export class PaintedValleyEngine {
     this.audio.unlock(this.settings);
     this.entered = true;
     this.paused = false;
-    this.activePreset = null;
+    this.leaveScenicView();
     // Sync camera angles to opening frame so first mouse drag/WASD never snaps
     this.camCurTarget.set(this.traveler.x, this.traveler.y + 1.45, this.traveler.z);
     this.camCurLook.copy(this.camCurTarget);
@@ -727,6 +741,7 @@ export class PaintedValleyEngine {
   }
 
   toggleUiHidden() {
+    this.clearInputs();
     this.uiHidden = !this.uiHidden;
     this.emitHud();
   }
@@ -737,12 +752,16 @@ export class PaintedValleyEngine {
     if (Math.hypot(x, y) > 0.1) this.audio.unlock(this.settings);
   }
 
+  setTouchBrake(held: boolean) {
+    this.touchBrake = held;
+  }
+
   toggleTouchRun() {
     this.touchRun = !this.touchRun;
   }
 
   recenterCamera() {
-    this.activePreset = null;
+    this.leaveScenicView();
     this.manualOrbitTimer = 0;
     // Align behind traveler facing direction
     this.camYaw = this.traveler.yaw + Math.PI;
@@ -755,7 +774,6 @@ export class PaintedValleyEngine {
   }
 
   applyCameraPreset(id: CameraPreset['id'] | null) {
-    this.activePreset = id;
     this.clearInputs();
     if (!id) {
       this.recenterCamera();
@@ -763,6 +781,8 @@ export class PaintedValleyEngine {
     }
     const preset = this.presets.find((p) => p.id === id);
     if (!preset) return;
+    this.presetReturn ??= { ...this.env };
+    this.activePreset = id;
     if (preset.season && preset.season !== this.env.season) {
       this.setSeason(preset.season);
     }
@@ -830,6 +850,7 @@ export class PaintedValleyEngine {
   }
 
   startNewSeed(seedInput: number | string) {
+    this.leaveScenicView();
     this.isPreview = false;
     this.currentLandmarkId = null;
     this.landmarkBannerTimer = 0;
@@ -839,6 +860,7 @@ export class PaintedValleyEngine {
   }
 
   keepPreviewValley() {
+    this.leaveScenicView();
     this.isPreview = false;
     this.backupSave = null;
     this.emitHud();
@@ -846,6 +868,7 @@ export class PaintedValleyEngine {
   }
 
   returnToSavedValley() {
+    this.leaveScenicView();
     this.isPreview = false;
     if (this.backupSave) {
       this.applySaveGame(this.backupSave);
@@ -878,7 +901,7 @@ export class PaintedValleyEngine {
     this.stoppingToPark = this.parkBlocked = false;
     this.bike.mounted = false;
     this.bike.speed = 0;
-    this.activePreset = null;
+    this.leaveScenicView();
     this.emitHud();
   }
 
@@ -920,7 +943,7 @@ export class PaintedValleyEngine {
         this.traveler.z = seat.exitZ;
         this.traveler.y = this.world.surfaceHeightAt(seat.exitX, seat.exitZ);
       }
-      this.activePreset = null;
+      this.leaveScenicView();
       this.emitHud();
       void this.saveNow();
       return;
@@ -939,7 +962,7 @@ export class PaintedValleyEngine {
     this.traveler.speed = 0;
     this.traveler.vx = 0;
     this.traveler.vz = 0;
-    this.activePreset = null;
+    this.leaveScenicView();
 
     // Frame the scenic view cleanly from behind the bench!
     const fx = Math.sin(seat.facingYaw);
@@ -1057,7 +1080,7 @@ export class PaintedValleyEngine {
       forward,
       right,
       run: this.settings.runToggle ? this.touchRun : runKey || this.touchRun,
-      brake: this.keys.has('Space'),
+      brake: this.touchBrake || this.keys.has('Space'),
       orbitDX,
       orbitDY,
       zoomDelta,
@@ -1463,7 +1486,8 @@ export class PaintedValleyEngine {
   private tick() {
     if (this.disposed) return;
     const now = performance.now();
-    const rawDt = Math.min(0.1, Math.max(0.001, (now - this.lastTime) / 1000));
+    const frameTime = Math.max(0.001, (now - this.lastTime) / 1000);
+    const rawDt = Math.min(0.1, frameTime);
     this.lastTime = now;
 
     // Read & apply camera orbit/zoom EVERY frame immediately (never trapped behind fixed 60 Hz accumulator!)
@@ -1501,7 +1525,7 @@ export class PaintedValleyEngine {
     this.renderer.render(this.scene, this.camera);
 
     // Immediate HUD push when prompt/banner state flips; throttled refresh for clock/compass/fps
-    this.fpsAccum += rawDt;
+    this.fpsAccum += frameTime;
     this.fpsFrames += 1;
     this.hudTimer += rawDt;
     const bannerVisible = this.landmarkBannerTimer > 0 && this.currentLandmarkId !== null;

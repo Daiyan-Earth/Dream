@@ -1,3 +1,5 @@
+import { commute, onShift } from './commute';
+import { createClearanceIndex } from '../world/clearance';
 import * as THREE from 'three';
 import { Season, Weather, WorldSpec } from '../types';
 import { createStream } from '../world/rng';
@@ -12,10 +14,8 @@ interface Resident {
   legR: THREE.Object3D;
   name: string;
   role: string;
-  homeX: number;
-  homeZ: number;
-  workX: number;
-  workZ: number;
+  path: {x: number; z: number}[];
+  along: number;
   speed: number;
   phase: number;
   curX: number;
@@ -191,13 +191,15 @@ export function createLivingWorld(
   const rw = world.landmarks.reedwater;
   const br = world.bridges[0];
 
+  const free = createClearanceIndex(world.colliders);
+  const walkable = (x: number, z: number) => free(x,z) && world.isWalkableWater(x,z);
   const residentDefs = [
     { name: 'Clara', role: 'Baker', coat: 0x9b4d37, scarf: 0xe6cfa8, hat: 'kerchief', hx: mg.x - 16, hz: mg.z - 5, wx: mg.x - 8, wz: mg.z + 2 },
     { name: 'Thomas', role: 'Miller', coat: 0x7b7568, scarf: 0x8d4a3a, hat: 'cap', hx: mg.x + 12, hz: mg.z - 16, wx: mg.x + 2, wz: mg.z - 4 },
     { name: 'Maren', role: 'Shepherd', coat: 0x4c6e58, scarf: 0xd9a85b, hat: 'brim', hx: mg.x + 20, hz: mg.z - 6, wx: mg.x - 14, wz: mg.z + 22 },
     { name: 'Elias', role: 'Gardener', coat: 0x5c7344, scarf: 0xd8d0be, hat: 'straw', hx: rf.x - 18, hz: rf.z + 10, wx: rf.x - 4, wz: rf.z - 4 },
     { name: 'Nora', role: 'Weaver', coat: 0x6b4f78, scarf: 0xe8c7b8, hat: 'kerchief', hx: mg.x - 18, hz: mg.z + 12, wx: mg.x - 4, wz: mg.z + 8 },
-    { name: 'Bram', role: 'Angler', coat: 0x3b6578, scarf: 0xc96846, hat: 'cap', hx: rw.x + 28, hz: rw.z + 8, wx: rw.x + 17.5, wz: rw.z + 2 },
+    { name: 'Bram', role: 'Angler', coat: 0x3b6578, scarf: 0xc96846, hat: 'cap', hx: rw.x + 32, hz: rw.z + 2, wx: rw.x + 17.5, wz: rw.z + 2 },
     { name: 'Soren', role: 'Walker', coat: 0x6e4f38, scarf: 0x6c8899, hat: 'brim', hx: mg.x + 10, hz: mg.z + 16, wx: br.x + 6, wz: br.z - 12 },
     { name: 'Lin', role: 'Shopkeeper', coat: 0xb57b3c, scarf: 0x4a6b59, hat: 'straw', hx: mg.x + 16, hz: mg.z + 4, wx: mg.x + 6, wz: mg.z + 6 },
   ];
@@ -332,10 +334,8 @@ export function createLivingWorld(
       legR,
       name: rd.name,
       role: rd.role,
-      homeX: rd.hx,
-      homeZ: rd.hz,
-      workX: rd.wx,
-      workZ: rd.wz,
+      path: commute({x:rd.wx,z:rd.wz}, {x:rd.hx,z:rd.hz}, walkable),
+      along: -1,
       speed: rng.range(1.1, 1.55),
       phase: i * 1.13,
       curX: rd.wx,
@@ -747,25 +747,30 @@ export function createLivingWorld(
     playerY: number,
     playerZ: number,
   ) => {
-    // Evening return: villagers stroll home after dusk (18:30–06:30)
-    const goHome = hour >= 18.5 || hour < 6.5;
-
+    const nearby = (x: number, z: number) => (x-playerX)**2 + (z-playerZ)**2 < 135**2;
     residents.forEach((r) => {
-      let tx = goHome ? r.homeX : r.workX + Math.sin(time * 0.14 + r.phase) * 3.5;
-      let tz = goHome ? r.homeZ : r.workZ + Math.cos(time * 0.12 + r.phase) * 3.5;
-
-      if (r.dodgeTimer > 0) {
-        r.dodgeTimer -= dt;
-        tx += r.dodgeDir * 2.2;
+      const last = r.path.length - 1;
+      if (last < 0) { r.group.visible = false; return; }
+      const working = onShift(r.role, hour, season, r.phase);
+      if (r.along < 0) r.along = working ? 0 : last;
+      const target = working ? 0 : last;
+      const previous = r.along;
+      r.dodgeTimer = Math.max(0, r.dodgeTimer - dt);
+      if (!r.dodgeTimer) r.along += THREE.MathUtils.clamp(target-r.along, -r.speed*dt, r.speed*dt);
+      const i = Math.floor(r.along);
+      const a = r.path[i], b = r.path[Math.min(i+1,last)];
+      const x = THREE.MathUtils.lerp(a.x,b.x,r.along-i);
+      const z = THREE.MathUtils.lerp(a.z,b.z,r.along-i);
+      const yielding = Math.sin(Math.PI*r.dodgeTimer/2.8)*r.dodgeDir*1.3;
+      const dx = x - r.curX, dz = z - r.curZ;
+      r.curX = x;
+      r.curZ = z;
+      r.group.visible = nearby(x,z);
+      if (!r.group.visible) return;
+      if (yielding && r.role !== 'Angler' && walkable(x+yielding,z) && walkable(x+yielding/2,z)) {
+        r.curX += yielding;
       }
-
-      const dx = tx - r.curX;
-      const dz = tz - r.curZ;
-      const d = Math.hypot(dx, dz);
-      if (d > 0.35) {
-        const step = Math.min(d, r.speed * dt);
-        r.curX += (dx / d) * step;
-        r.curZ += (dz / d) * step;
+      if (previous !== r.along) {
         r.group.rotation.y = Math.atan2(dx, dz);
         const walkPhase = time * 6.4 + r.phase;
         const swing = Math.sin(walkPhase) * 0.42;
@@ -778,7 +783,10 @@ export function createLivingWorld(
         r.legL.rotation.x *= 0.85;
         r.legR.rotation.x *= 0.85;
         r.armL.rotation.x = Math.sin(time * 1.4 + r.phase) * 0.06;
-        r.armR.rotation.x = -Math.sin(time * 1.4 + r.phase) * 0.06;
+        const gesture = working ? Math.max(0,Math.sin(time*0.85 + r.phase)) : 0;
+        r.armR.rotation.x = r.dodgeTimer ? -2.4 + 0.24*Math.sin(time*9)
+          : -r.armL.rotation.x - gesture*(r.role === 'Angler' ? 1.1 : 0.65);
+        r.group.rotation.y = r.role === 'Angler' ? -Math.PI/2 : Math.sin(time*0.34+r.phase)*0.55;
         r.group.position.y = world.surfaceHeightAt(r.curX, r.curZ);
       }
       r.group.position.x = r.curX;
@@ -792,16 +800,20 @@ export function createLivingWorld(
       const dx = targetX - sh.x;
       const dz = targetZ - sh.z;
       const d = Math.hypot(dx, dz);
-      const moving = d > 0.18;
+      sh.grazeTimer = (sh.grazeTimer + dt) % 8;
+      const grazing = sh.grazeTimer < 3.2;
+      const moving = !grazing && d > 0.18 && walkable(sh.x+dx/d*0.42*dt,sh.z+dz/d*0.42*dt);
       if (moving) {
         sh.x += (dx / d) * 0.42 * dt;
         sh.z += (dz / d) * 0.42 * dt;
         sh.yaw = Math.atan2(dx, dz);
       }
+      sh.group.visible = nearby(sh.x,sh.z);
+      if (!sh.group.visible) return;
       sh.group.position.set(sh.x, world.surfaceHeightAt(sh.x, sh.z), sh.z);
       sh.group.rotation.y = sh.yaw;
 
-      const grazing = Math.sin(time * 1.15 + sh.phase) > 0.55;
+
       const targetHeadPitch = grazing ? 0.55 + Math.sin(time * 4.2 + sh.phase) * 0.08 : 0.0;
       sh.headPivot.rotation.x += (targetHeadPitch - sh.headPivot.rotation.x) * Math.min(1, dt * 4);
 
@@ -814,6 +826,8 @@ export function createLivingWorld(
 
     // Chickens pecking
     chickens.forEach((ch) => {
+      ch.group.visible = nearby(ch.bx,ch.bz) && hour > 5 && hour < 19.5;
+      if (!ch.group.visible) return;
       const cx = ch.bx + Math.sin(time * 0.65 + ch.phase) * 1.8;
       const cz = ch.bz + Math.cos(time * 0.55 + ch.phase * 1.2) * 1.6;
       ch.group.position.set(cx, world.surfaceHeightAt(cx, cz), cz);
@@ -824,6 +838,8 @@ export function createLivingWorld(
 
     // Ducks gliding across Reedwater pond
     ducks.forEach((dk) => {
+      dk.group.visible = season !== 'winter' && nearby(world.pond.x,world.pond.z);
+      if (!dk.group.visible) return;
       dk.angle += dk.speed * dt;
       const dx = world.pond.x + Math.cos(dk.angle) * dk.radiusX;
       const dz = world.pond.z + Math.sin(dk.angle) * dk.radiusZ;
@@ -832,7 +848,9 @@ export function createLivingWorld(
     });
 
     // Birds circling with smooth flapping wings
-    birds.forEach((bd) => {
+    birds.forEach((bd,i) => {
+      bd.group.visible = hour > 5 && hour < 20 && (weather !== 'snow' || i%3===0);
+      if (!bd.group.visible) return;
       bd.angle += bd.speed * dt;
       const bx = bd.cx + Math.cos(bd.angle) * bd.rx;
       const bz = bd.cz + Math.sin(bd.angle) * bd.rz;
@@ -840,7 +858,8 @@ export function createLivingWorld(
       bd.group.position.set(bx, by, bz);
       const dir = bd.speed >= 0 ? 1 : -1;
       bd.group.rotation.y = Math.atan2(-Math.sin(bd.angle) * bd.rx * dir, Math.cos(bd.angle) * bd.rz * dir);
-      const flap = Math.sin(time * 7.2 + bd.phase) * 0.52;
+      const glide = Math.sin(time * 1.25 + bd.phase) < -0.15;
+      const flap = glide ? 0.13 : Math.sin(time * 7.2 + bd.phase) * 0.52;
       bd.wingL.rotation.z = flap;
       bd.wingR.rotation.z = -flap;
     });
@@ -884,7 +903,7 @@ export function createLivingWorld(
     // Weather layers (respect explicit weather choice instead of forcing snow over winter rain/clear)
     const isSnow = weather === 'snow';
     const isRain = weather === 'shower';
-    const showLeaves = !isRain && !isSnow;
+    const showLeaves = season !== 'winter' && !isRain && !isSnow;
 
     // 8a. Snowflakes
     snowPoints.visible = isSnow;
