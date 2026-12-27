@@ -62,6 +62,7 @@ export interface InputState {
   forward: number; // -1..1
   right: number; // -1..1
   run: boolean;
+  brake: boolean;
   orbitDX: number;
   orbitDY: number;
   zoomDelta: number;
@@ -162,8 +163,6 @@ export class PaintedValleyEngine {
   private travelerRig!: TravelerRig;
   private bikeRig!: BicycleRig;
   private livingWorld: LivingWorld | null = null;
-  private lanternLight: THREE.PointLight;
-  private oakLanternLight: THREE.PointLight;
 
   private traveler: TravelerState;
   private bike: BikeState;
@@ -180,11 +179,14 @@ export class PaintedValleyEngine {
   private activePreset: CameraPreset['id'] | null = null;
 
   // Camera state
+  private static readonly CAM_PITCH_MIN = -1.48; // ~-85° looking straight up at zenith sky
+  private static readonly CAM_PITCH_MAX = 1.42;  // ~+81° looking nearly straight down
   private camYaw = 0.08;
-  private camPitch = 0.16;
+  private camPitch = 0.06;
   private camDist = 5.4;
   private camCurPos = new THREE.Vector3();
   private camCurTarget = new THREE.Vector3();
+  private camCurLook = new THREE.Vector3();
   private manualOrbitTimer = 0;
 
   // Input state
@@ -208,12 +210,15 @@ export class PaintedValleyEngine {
   private currentFps = 60;
   private currentLandmarkId: string | null = null;
   private landmarkBannerTimer = 0;
+  private lastPromptKey = '';
+  private lastBannerVisible = false;
   private onHudUpdate: (snap: HudSnapshot) => void;
   private onContextLost?: () => void;
 
   // Reusable math vectors (zero GC in loop)
   private readonly _v1 = new THREE.Vector3();
   private readonly _v2 = new THREE.Vector3();
+  private readonly _v3 = new THREE.Vector3();
 
   constructor(
     container: HTMLElement,
@@ -238,8 +243,8 @@ export class PaintedValleyEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Painterly lighting & soft shadows are computed in GLSL + contact decals; disable unused shadowMap pass.
+    this.renderer.shadowMap.enabled = false;
     this.applyQualityPixelRatio(this.settings.quality);
 
     this.renderer.domElement.style.display = 'block';
@@ -251,18 +256,12 @@ export class PaintedValleyEngine {
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(52, this.getAspect(), 0.2, 950);
+    this.camera = new THREE.PerspectiveCamera(52, this.getAspect(), 0.2, 1400);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.uniforms = createSharedPaintUniforms();
     this.textures = createPaintTextures(DEFAULT_SEED, maxAniso);
     this.lighting = computeLightingState(this.env.season, this.env.hour, this.env.weather, false);
-
-    // Subtle warm local point light for traveler lantern & Lantern Oak at dusk/night
-    this.lanternLight = new THREE.PointLight(0xffc36e, 0, 14, 1.6);
-    this.scene.add(this.lanternLight);
-    this.oakLanternLight = new THREE.PointLight(0xffbe5e, 0, 16, 1.5);
-    this.scene.add(this.oakLanternLight);
 
     // Reusable hero rigs
     this.travelerRig = createTravelerRig(this.textures, this.uniforms);
@@ -363,12 +362,15 @@ export class PaintedValleyEngine {
       this.livingWorld.dispose();
     }
 
-    this.worldVisuals = buildWorldVisuals(this.world, this.textures, this.uniforms, this.settings.quality);
+    this.worldVisuals = buildWorldVisuals(
+      this.world,
+      this.textures,
+      this.uniforms,
+      this.settings.quality,
+      this.env.season,
+    );
     this.scene.add(this.worldVisuals.skyMesh);
     this.scene.add(this.worldVisuals.group);
-    this.worldVisuals.updateSeasonColors(this.env.season);
-
-    this.oakLanternLight.position.copy(this.worldVisuals.animated.hangingLanternPos);
 
     this.livingWorld = createLivingWorld(
       this.world,
@@ -424,16 +426,27 @@ export class PaintedValleyEngine {
       this.worldVisuals?.updateSeasonColors(this.env.season);
     }
 
+    const savedSafeOk = this.isPositionClear(save.traveler.lastSafeX, save.traveler.lastSafeZ);
+    const safeX = savedSafeOk ? save.traveler.lastSafeX : this.world.spawn.x;
+    const safeZ = savedSafeOk ? save.traveler.lastSafeZ : this.world.spawn.z;
+    const safeY = savedSafeOk ? this.world.surfaceHeightAt(safeX, safeZ) : this.world.spawn.y;
+    const safeYaw = savedSafeOk ? save.traveler.lastSafeYaw : this.world.spawn.yaw;
+
+    const travelerPosOk = this.isPositionClear(save.traveler.x, save.traveler.z);
+    const tx = travelerPosOk ? save.traveler.x : safeX;
+    const tz = travelerPosOk ? save.traveler.z : safeZ;
+    const ty = this.world.surfaceHeightAt(tx, tz);
+
     this.traveler = {
       ...this.createEmptyTraveler(),
-      x: save.traveler.x,
-      y: this.world.surfaceHeightAt(save.traveler.x, save.traveler.z),
-      z: save.traveler.z,
-      yaw: save.traveler.yaw,
-      lastSafeX: save.traveler.lastSafeX,
-      lastSafeY: save.traveler.lastSafeY,
-      lastSafeZ: save.traveler.lastSafeZ,
-      lastSafeYaw: save.traveler.lastSafeYaw,
+      x: tx,
+      y: ty,
+      z: tz,
+      yaw: travelerPosOk ? save.traveler.yaw : safeYaw,
+      lastSafeX: safeX,
+      lastSafeY: safeY,
+      lastSafeZ: safeZ,
+      lastSafeYaw: safeYaw,
       mode: save.traveler.mode,
       seatId: save.traveler.seatId,
     };
@@ -453,14 +466,26 @@ export class PaintedValleyEngine {
       }
     }
 
+    const bikePosOk = this.isPositionClear(save.bike.x, save.bike.z);
+    const bx = bikePosOk ? save.bike.x : this.world.initialBike.x;
+    const bz = bikePosOk ? save.bike.z : this.world.initialBike.z;
+    const by = this.world.surfaceHeightAt(bx, bz);
+
     this.bike = {
       ...this.createEmptyBike(),
-      x: save.bike.x,
-      y: this.world.surfaceHeightAt(save.bike.x, save.bike.z),
-      z: save.bike.z,
-      yaw: save.bike.yaw,
+      x: bx,
+      y: by,
+      z: bz,
+      yaw: bikePosOk ? save.bike.yaw : this.world.initialBike.yaw,
       mounted: this.traveler.mode === 'bike',
     };
+    if (this.traveler.mode === 'bike') {
+      this.traveler.x = bx;
+      this.traveler.y = by;
+      this.traveler.z = bz;
+      this.traveler.yaw = this.bike.yaw;
+    }
+    this.updateUniformsFromLighting();
     this.snapCameraOpening();
   }
 
@@ -476,19 +501,24 @@ export class PaintedValleyEngine {
       this.renderer.setPixelRatio(cap);
     }
     this.worldVisuals?.updateQuality(q);
-    this.renderer.setSize(this.container.clientWidth, this.container.clientHeight, false);
+    this.renderer.setSize(
+      Math.max(1, this.container.clientWidth),
+      Math.max(1, this.container.clientHeight),
+      false,
+    );
   }
 
   private snapCameraOpening() {
     // Frame the opening painting: leaning Lantern Oak left, indigo traveler center,
     // bike leaning against fence right, road descending over Stonebow to Mill Green windmill!
     this.camYaw = 0.08;
-    this.camPitch = 0.14;
+    this.camPitch = 0.05;
     this.camDist = 5.4;
     this.camCurPos.set(this.traveler.x - 1.1, this.traveler.y + 2.45, this.traveler.z + 5.6);
     this.camCurTarget.set(this.traveler.x + 1.8, this.traveler.y + 1.55, this.traveler.z - 12);
+    this.camCurLook.copy(this.camCurTarget);
     this.camera.position.copy(this.camCurPos);
-    this.camera.lookAt(this.camCurTarget);
+    this.camera.lookAt(this.camCurLook);
   }
 
   private bindEvents() {
@@ -500,10 +530,18 @@ export class PaintedValleyEngine {
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('pointercancel', this.handlePointerUp);
+    dom.addEventListener('lostpointercapture', this.handlePointerUp);
+    dom.addEventListener('contextmenu', this.handlePreventDefault);
+    dom.addEventListener('dragstart', this.handlePreventDefault);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('wheel', this.handleWheel, { passive: false });
   }
+
+  private handlePreventDefault = (e: Event) => {
+    e.preventDefault();
+  };
 
   private handleContextLost = (e: Event) => {
     e.preventDefault();
@@ -537,6 +575,10 @@ export class PaintedValleyEngine {
     this.touchMove.x = 0;
     this.touchMove.y = 0;
     this.pointerOrbit.active = false;
+    this.pointerOrbit.pointerId = -1;
+    this.pendingOrbitX = 0;
+    this.pendingOrbitY = 0;
+    this.pendingZoom = 0;
   };
 
   private handleKeyDown = (e: KeyboardEvent) => {
@@ -549,18 +591,25 @@ export class PaintedValleyEngine {
     }
     this.audio.unlock(this.settings);
 
-    if (code === 'Escape' && this.entered) {
+    if (!this.entered) {
+      if (!e.repeat && (code === 'Enter' || code === 'Space')) {
+        this.enterValley();
+      }
+      return;
+    }
+
+    if (code === 'Escape' && !e.repeat) {
       this.setPaused(!this.paused);
       return;
     }
-    if (code === 'KeyH' && this.entered) {
+    if (code === 'KeyH' && !e.repeat) {
       this.uiHidden = !this.uiHidden;
       this.emitHud();
       return;
     }
-    if (!this.entered || this.paused) return;
+    if (this.paused) return;
 
-    if (!this.keys.has(code)) {
+    if (!e.repeat && !this.keys.has(code)) {
       if (code === 'KeyE') this.triggerSitOrStand();
       if (code === 'KeyB') this.triggerMountOrDismount();
       if (code === 'KeyF') this.triggerBell();
@@ -581,11 +630,17 @@ export class PaintedValleyEngine {
 
   private handlePointerDown = (e: PointerEvent) => {
     if (!this.entered || this.paused) return;
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1 && e.button !== 2) return;
     this.audio.unlock(this.settings);
     this.pointerOrbit.active = true;
     this.pointerOrbit.lastX = e.clientX;
     this.pointerOrbit.lastY = e.clientY;
     this.pointerOrbit.pointerId = e.pointerId;
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable in synthetic tests
+    }
   };
 
   private handlePointerMove = (e: PointerEvent) => {
@@ -594,24 +649,54 @@ export class PaintedValleyEngine {
     const dy = e.clientY - this.pointerOrbit.lastY;
     this.pointerOrbit.lastX = e.clientX;
     this.pointerOrbit.lastY = e.clientY;
+    if (dx === 0 && dy === 0) return;
     this.pendingOrbitX += dx;
     this.pendingOrbitY += dy;
-    this.activePreset = null;
-    this.manualOrbitTimer = 2.8;
+    this.releasePresetToOrbit();
+    this.manualOrbitTimer = 3.5;
   };
 
   private handlePointerUp = (e: PointerEvent) => {
     if (e.pointerId === this.pointerOrbit.pointerId) {
       this.pointerOrbit.active = false;
+      this.pointerOrbit.pointerId = -1;
+      try {
+        if (this.renderer.domElement.hasPointerCapture(e.pointerId)) {
+          this.renderer.domElement.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release errors
+      }
     }
   };
 
   private handleWheel = (e: WheelEvent) => {
     if (!this.entered || this.paused) return;
     e.preventDefault();
-    this.pendingZoom += e.deltaY * 0.004;
-    this.activePreset = null;
+    this.pendingZoom += clamp(e.deltaY * 0.0045, -1.8, 1.8);
+    this.releasePresetToOrbit();
   };
+
+  private releasePresetToOrbit() {
+    if (!this.activePreset) return;
+    const preset = this.presets.find((p) => p.id === this.activePreset);
+    if (preset) {
+      const dx = preset.position.x - preset.target.x;
+      const dy = preset.position.y - preset.target.y;
+      const dz = preset.position.z - preset.target.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > 0.5) {
+        this.camYaw = Math.atan2(dx, dz);
+        this.camPitch = clamp(
+          Math.asin(clamp(dy / dist, -0.995, 0.995)),
+          PaintedValleyEngine.CAM_PITCH_MIN,
+          PaintedValleyEngine.CAM_PITCH_MAX,
+        );
+        this.camDist = clamp(dist, 2.8, 12.5);
+      }
+    }
+    this.activePreset = null;
+  }
 
   // --- Public API for UI & Controls ---
 
@@ -620,6 +705,9 @@ export class PaintedValleyEngine {
     this.entered = true;
     this.paused = false;
     this.activePreset = null;
+    // Sync camera angles to opening frame so first mouse drag/WASD never snaps
+    this.camCurTarget.set(this.traveler.x, this.traveler.y + 1.45, this.traveler.z);
+    this.camCurLook.copy(this.camCurTarget);
     this.emitHud();
   }
 
@@ -649,7 +737,7 @@ export class PaintedValleyEngine {
     this.manualOrbitTimer = 0;
     // Align behind traveler facing direction
     this.camYaw = this.traveler.yaw + Math.PI;
-    this.camPitch = this.traveler.mode === 'bike' ? 0.18 : 0.16;
+    this.camPitch = this.traveler.mode === 'bike' ? 0.06 : 0.04;
     this.camDist = this.traveler.mode === 'bike' ? 6.0 : 4.8;
   }
 
@@ -676,8 +764,10 @@ export class PaintedValleyEngine {
     }
     this.camCurPos.set(preset.position.x, preset.position.y, preset.position.z);
     this.camCurTarget.set(preset.target.x, preset.target.y, preset.target.z);
+    this.camCurLook.copy(this.camCurTarget);
     this.camera.position.copy(this.camCurPos);
-    this.camera.lookAt(this.camCurTarget);
+    this.camera.lookAt(this.camCurLook);
+    this.updateUniformsFromLighting();
     this.emitHud();
   }
 
@@ -733,8 +823,9 @@ export class PaintedValleyEngine {
 
   startNewSeed(seedInput: number | string) {
     this.isPreview = false;
+    this.currentLandmarkId = null;
+    this.landmarkBannerTimer = 0;
     this.loadWorld(normalizeSeed(seedInput), true);
-    this.worldVisuals?.updateSeasonColors(this.env.season);
     this.emitHud();
     void this.saveNow();
   }
@@ -764,10 +855,17 @@ export class PaintedValleyEngine {
   returnToSafePath() {
     this.traveler.mode = 'foot';
     this.traveler.seatId = null;
-    this.traveler.x = this.traveler.lastSafeX;
-    this.traveler.z = this.traveler.lastSafeZ;
+    const safeOk = this.isPositionClear(this.traveler.lastSafeX, this.traveler.lastSafeZ);
+    this.traveler.x = safeOk ? this.traveler.lastSafeX : this.world.spawn.x;
+    this.traveler.z = safeOk ? this.traveler.lastSafeZ : this.world.spawn.z;
     this.traveler.y = this.world.surfaceHeightAt(this.traveler.x, this.traveler.z);
-    this.traveler.yaw = this.traveler.lastSafeYaw;
+    this.traveler.yaw = safeOk ? this.traveler.lastSafeYaw : this.world.spawn.yaw;
+    this.traveler.lastSafeX = this.traveler.x;
+    this.traveler.lastSafeY = this.traveler.y;
+    this.traveler.lastSafeZ = this.traveler.z;
+    this.traveler.lastSafeYaw = this.traveler.yaw;
+    this.traveler.vx = 0;
+    this.traveler.vz = 0;
     this.traveler.speed = 0;
     this.bike.mounted = false;
     this.bike.speed = 0;
@@ -778,8 +876,17 @@ export class PaintedValleyEngine {
   bringBikeToPath() {
     const rightX = Math.cos(this.traveler.yaw);
     const rightZ = -Math.sin(this.traveler.yaw);
-    const tx = this.traveler.x + rightX * 1.9;
-    const tz = this.traveler.z + rightZ * 1.9;
+    const fwdX = Math.sin(this.traveler.yaw);
+    const fwdZ = Math.cos(this.traveler.yaw);
+    const candidates: Array<[number, number]> = [
+      [this.traveler.x + rightX * 1.9, this.traveler.z + rightZ * 1.9],
+      [this.traveler.x - rightX * 1.9, this.traveler.z - rightZ * 1.9],
+      [this.traveler.x + fwdX * 1.9, this.traveler.z + fwdZ * 1.9],
+      [this.traveler.x - fwdX * 1.9, this.traveler.z - fwdZ * 1.9],
+    ];
+    const picked =
+      candidates.find(([cx, cz]) => this.isPositionClear(cx, cz)) ?? [this.traveler.x, this.traveler.z];
+    const [tx, tz] = picked;
     this.bike.x = tx;
     this.bike.z = tz;
     this.bike.y = this.world.surfaceHeightAt(tx, tz);
@@ -828,7 +935,7 @@ export class PaintedValleyEngine {
     const fx = Math.sin(seat.facingYaw);
     const fz = Math.cos(seat.facingYaw);
     this.camYaw = Math.atan2(-fx, -fz);
-    this.camPitch = 0.14;
+    this.camPitch = 0.04;
     this.camDist = 4.6;
     this.emitHud();
     void this.saveNow();
@@ -944,10 +1051,28 @@ export class PaintedValleyEngine {
       forward,
       right,
       run: this.settings.runToggle ? this.touchRun : runKey || this.touchRun,
+      brake: this.keys.has('Space'),
       orbitDX,
       orbitDY,
       zoomDelta,
     };
+  }
+
+  private applyPendingCameraInput(orbitDX: number, orbitDY: number, zoomDelta: number, dt: number) {
+    const sens = 0.0056 * this.settings.sensitivity;
+    if (orbitDX !== 0 || orbitDY !== 0) {
+      this.camYaw -= orbitDX * sens;
+      const ySign = this.settings.invertY ? -1 : 1;
+      this.camPitch = clamp(
+        this.camPitch + orbitDY * sens * ySign,
+        PaintedValleyEngine.CAM_PITCH_MIN,
+        PaintedValleyEngine.CAM_PITCH_MAX,
+      );
+    }
+    if (zoomDelta !== 0) {
+      this.camDist = clamp(this.camDist + zoomDelta, 2.8, 12.5);
+    }
+    if (this.manualOrbitTimer > 0) this.manualOrbitTimer = Math.max(0, this.manualOrbitTimer - dt);
   }
 
   private stepSimulation(dt: number, input: InputState) {
@@ -956,18 +1081,6 @@ export class PaintedValleyEngine {
     if (seasonChanged) {
       this.worldVisuals?.updateSeasonColors(this.env.season);
     }
-
-    // 2. Apply manual orbit & zoom
-    const sens = 0.0052 * this.settings.sensitivity;
-    if (input.orbitDX !== 0 || input.orbitDY !== 0) {
-      this.camYaw -= input.orbitDX * sens;
-      const ySign = this.settings.invertY ? -1 : 1;
-      this.camPitch = clamp(this.camPitch + input.orbitDY * sens * ySign, -0.05, 0.72);
-    }
-    if (input.zoomDelta !== 0) {
-      this.camDist = clamp(this.camDist + input.zoomDelta, 2.8, 12.5);
-    }
-    if (this.manualOrbitTimer > 0) this.manualOrbitTimer -= dt;
 
     // 3. Movement by active travel mode
     if (this.entered && !this.paused) {
@@ -1067,40 +1180,53 @@ export class PaintedValleyEngine {
     let mx = camForwardX * input.forward + camRightX * input.right;
     let mz = camForwardZ * input.forward + camRightZ * input.right;
     const mLen = Math.hypot(mx, mz);
-    const targetSpeed = mLen > 0.05 ? (input.run ? 4.6 : 1.75) * Math.min(1, mLen) : 0;
+    const maxSpeed = input.run ? 4.8 : 2.1;
+    let targetVX = 0;
+    let targetVZ = 0;
 
     if (mLen > 0.05) {
       mx /= mLen;
       mz /= mLen;
+      const strength = Math.min(1, mLen);
+      targetVX = mx * maxSpeed * strength;
+      targetVZ = mz * maxSpeed * strength;
+
+      // Turn character mesh smoothly toward movement direction without delaying velocity response!
       const targetYaw = Math.atan2(mx, mz);
       let diff = targetYaw - this.traveler.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.traveler.yaw += diff * (1 - Math.exp(-10 * dt));
+      this.traveler.yaw += diff * (1 - Math.exp(-14 * dt));
     }
 
-    const accel = targetSpeed > this.traveler.speed ? 9.5 : 11.5;
-    this.traveler.speed += (targetSpeed - this.traveler.speed) * (1 - Math.exp(-accel * dt));
+    const accel = mLen > 0.05 ? 16.0 : 18.0;
+    const blend = 1 - Math.exp(-accel * dt);
+    this.traveler.vx += (targetVX - this.traveler.vx) * blend;
+    this.traveler.vz += (targetVZ - this.traveler.vz) * blend;
+    this.traveler.speed = Math.hypot(this.traveler.vx, this.traveler.vz);
+    if (this.traveler.speed < 0.02 && mLen <= 0.05) {
+      this.traveler.vx = 0;
+      this.traveler.vz = 0;
+      this.traveler.speed = 0;
+    }
 
-    const fx = Math.sin(this.traveler.yaw);
-    const fz = Math.cos(this.traveler.yaw);
     const resolved = this.resolveMove(
       this.traveler.x,
       this.traveler.z,
-      this.traveler.x + fx * this.traveler.speed * dt,
-      this.traveler.z + fz * this.traveler.speed * dt,
+      this.traveler.x + this.traveler.vx * dt,
+      this.traveler.z + this.traveler.vz * dt,
     );
     this.traveler.x = resolved.x;
     this.traveler.z = resolved.z;
     this.traveler.y = this.world.surfaceHeightAt(this.traveler.x, this.traveler.z);
-    this.traveler.running = input.run && this.traveler.speed > 2.4;
+    this.traveler.running = input.run && this.traveler.speed > 2.6;
     this.traveler.stridePhase += this.traveler.speed * dt * 2.55;
   }
 
   private stepBicycle(dt: number, input: InputState) {
     const b = this.bike;
-    b.pedaling = input.forward > 0.05;
-    b.braking = input.forward < -0.05;
+    b.pedaling = input.forward > 0.05 && !input.brake;
+    b.braking = input.forward < -0.05 || input.brake;
 
     // Terrain slope grade along bicycle heading
     const fx = Math.sin(b.yaw);
@@ -1110,13 +1236,26 @@ export class PaintedValleyEngine {
     const slope = (hFront - hRear) / BIKE_WHEELBASE;
     b.pitch = -Math.atan(slope);
 
-    // Pedal thrust, downhill coasting, uphill gravity & crisp braking!
+    // Pedal thrust, downhill coasting, uphill gravity & crisp Space/S braking!
     const gravityAccel = -slope * 5.2;
     let accel = gravityAccel - b.speed * 0.28; // rolling resistance
-    if (b.pedaling) accel += 4.6 * input.forward;
-    if (b.braking) accel -= (b.speed > 0.2 ? 9.5 : 2.2) * Math.abs(input.forward);
+    if (b.pedaling) {
+      const pushBoost = b.speed < 2.8 ? 1.35 : 1.0;
+      accel += 4.8 * pushBoost * input.forward;
+    }
+    if (input.brake) {
+      // Dedicated Space brake brings bike cleanly to a stop without reversing
+      if (Math.abs(b.speed) > 0.25) {
+        accel -= Math.sign(b.speed) * 11.5;
+      } else {
+        b.speed = 0;
+        accel = 0;
+      }
+    } else if (input.forward < -0.05) {
+      accel -= (b.speed > 0.2 ? 10.0 : 2.6) * Math.abs(input.forward);
+    }
 
-    b.speed = clamp(b.speed + accel * dt, -1.8, 11.0);
+    b.speed = clamp(b.speed + accel * dt, -2.0, 11.2);
     if (!b.pedaling && !b.braking && Math.abs(b.speed) < 0.08 && Math.abs(slope) < 0.03) {
       b.speed = 0;
     }
@@ -1150,7 +1289,11 @@ export class PaintedValleyEngine {
     }
     b.x = resolved.x;
     b.z = resolved.z;
-    b.y = this.world.surfaceHeightAt(b.x, b.z);
+    const hCenter = this.world.surfaceHeightAt(b.x, b.z);
+    const hF2 = this.world.surfaceHeightAt(b.x + nfx * BIKE_WHEELBASE * 0.5, b.z + nfz * BIKE_WHEELBASE * 0.5);
+    const hR2 = this.world.surfaceHeightAt(b.x - nfx * BIKE_WHEELBASE * 0.5, b.z - nfz * BIKE_WHEELBASE * 0.5);
+    // Keep wheels cleanly above terrain mesh chords across convex slopes & bridge approaches
+    b.y = Math.max(hCenter, (hF2 + hR2) * 0.5) + 0.025;
 
     b.wheelAngle += (b.speed * dt) / BIKE_WHEEL_RADIUS;
     if (b.pedaling) b.pedalAngle += dt * (2.6 + b.speed * 0.72);
@@ -1192,11 +1335,12 @@ export class PaintedValleyEngine {
     u.uDaylight.value = this.lighting.daylight;
     u.uLanternLevel.value = this.lighting.lanternLevel;
     u.uAuroraIntensity.value = this.lighting.auroraIntensity;
-    u.uLanternPos.value.set(this.traveler.x, this.traveler.y + 1.15, this.traveler.z);
-
-    this.lanternLight.position.set(this.traveler.x, this.traveler.y + 1.25, this.traveler.z);
-    this.lanternLight.intensity = this.lighting.lanternLevel * 1.4;
-    this.oakLanternLight.intensity = this.lighting.lanternLevel * 2.2;
+    const sinY = Math.sin(this.traveler.yaw);
+    const cosY = Math.cos(this.traveler.yaw);
+    const lanternX = this.traveler.x - cosY * 0.26 + sinY * 0.34;
+    const lanternZ = this.traveler.z + sinY * 0.26 + cosY * 0.34;
+    const lanternY = this.traveler.y + 0.98;
+    u.uLanternPos.value.set(lanternX, lanternY, lanternZ);
   }
 
   private updateCamera(dt: number) {
@@ -1221,26 +1365,45 @@ export class PaintedValleyEngine {
       return;
     }
 
-    // Third-person follow / orbit camera with terrain & bridge deck clearance guard
+    // Third-person full 360° orbit camera (horizontal & vertical up to the sky zenith!)
     const dist = this.traveler.mode === 'bike' ? Math.max(this.camDist, 5.4) : this.camDist;
     const heightOffset = this.traveler.mode === 'sitting' ? 1.25 : 1.55;
+    const liftFade = clamp((this.camPitch + 0.22) / 0.34, 0, 1);
     const ox = Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist;
-    const oy = Math.sin(this.camPitch) * dist + 1.2;
+    const oy = Math.sin(this.camPitch) * dist + 1.05 * liftFade;
     const oz = Math.cos(this.camYaw) * Math.cos(this.camPitch) * dist;
 
-    this._v1.set(this.traveler.x + ox, this.traveler.y + heightOffset + oy, this.traveler.z + oz);
-    const groundAtCam = this.world.surfaceHeightAt(this._v1.x, this._v1.z);
-    if (this._v1.y < groundAtCam + 0.95) {
-      this._v1.y = groundAtCam + 0.95;
-    }
-
     this._v2.set(this.traveler.x, this.traveler.y + (this.traveler.mode === 'sitting' ? 1.1 : 1.45), this.traveler.z);
+    const targetDamp = this.settings.reducedMotion ? 24 : 14;
+    this.camCurTarget.lerp(this._v2, 1 - Math.exp(-targetDamp * dt));
 
-    const damp = this.settings.reducedMotion ? 16 : 6.5;
-    this.camCurPos.lerp(this._v1, 1 - Math.exp(-damp * dt));
-    this.camCurTarget.lerp(this._v2, 1 - Math.exp(-(damp + 2) * dt));
+    const idealX = this.camCurTarget.x + ox;
+    const idealY = this.camCurTarget.y + (heightOffset - 1.45) + oy;
+    const idealZ = this.camCurTarget.z + oz;
+
+    // Keep camera above terrain; when tilting upward past ground level, raise the look
+    // point by the exact clamped offset so the true pitch angle sweeps smoothly all the
+    // way to the sky zenith without stalling or clipping through the traveler at -85°.
+    const groundAtCam = this.world.surfaceHeightAt(idealX, idealZ);
+    const zenithClearBlend = clamp((-this.camPitch - 0.85) / 0.5, 0, 1);
+    const minCamY = Math.max(groundAtCam + 0.65, this.traveler.y + 1.95 * zenithClearBlend);
+    const clampedLift = Math.max(0, minCamY - idealY);
+
+    this._v1.set(idealX, idealY + clampedLift, idealZ);
+    this._v3.set(this.camCurTarget.x, this.camCurTarget.y + clampedLift, this.camCurTarget.z);
+
+    // Apply manual orbit & zoom immediately with zero elastic rubber-band delay!
+    if (this.pointerOrbit.active || this.manualOrbitTimer > 0) {
+      this.camCurPos.copy(this._v1);
+      this.camCurLook.copy(this._v3);
+    } else {
+      const followDamp = this.settings.reducedMotion ? 24 : 12;
+      const blend = 1 - Math.exp(-followDamp * dt);
+      this.camCurPos.lerp(this._v1, blend);
+      this.camCurLook.lerp(this._v3, blend);
+    }
     this.camera.position.copy(this.camCurPos);
-    this.camera.lookAt(this.camCurTarget);
+    this.camera.lookAt(this.camCurLook);
 
     // Subtle speed FOV widening when cycling
     const targetFov = this.traveler.mode === 'bike' ? 52 + Math.min(7, this.traveler.speed * 0.65) : 52;
@@ -1285,13 +1448,16 @@ export class PaintedValleyEngine {
     const rawDt = Math.min(0.1, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
+    // Read & apply camera orbit/zoom EVERY frame immediately (never trapped behind fixed 60 Hz accumulator!)
+    const input = this.readInput();
+    this.applyPendingCameraInput(input.orbitDX, input.orbitDY, input.zoomDelta, rawDt);
+
     // Fixed 60 Hz simulation step
     const fixedDt = 1 / 60;
-    this.accumulator += rawDt;
-    const input = this.readInput();
+    this.accumulator = Math.min(this.accumulator + rawDt, fixedDt * 5);
     let steps = 0;
     while (this.accumulator >= fixedDt && steps < 4) {
-      this.stepSimulation(fixedDt, steps === 0 ? input : { ...input, orbitDX: 0, orbitDY: 0, zoomDelta: 0 });
+      this.stepSimulation(fixedDt, input);
       this.accumulator -= fixedDt;
       steps++;
     }
@@ -1314,17 +1480,29 @@ export class PaintedValleyEngine {
 
     this.renderer.render(this.scene, this.camera);
 
-    // Light HUD throttling
+    // Immediate HUD push when prompt/banner state flips; throttled refresh for clock/compass/fps
     this.fpsAccum += rawDt;
     this.fpsFrames += 1;
     this.hudTimer += rawDt;
-    if (this.hudTimer >= 0.15) {
-      if (this.fpsAccum > 0) {
-        this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
+    const bannerVisible = this.landmarkBannerTimer > 0 && this.currentLandmarkId !== null;
+    const nearSeat = this.traveler.mode === 'foot' && this.findNearestSeat(2.9) !== null;
+    const nearBike =
+      this.traveler.mode === 'foot' &&
+      Math.hypot(this.traveler.x - this.bike.x, this.traveler.z - this.bike.z) <= 3.1;
+    const promptKey = `${this.traveler.mode}|${nearSeat ? 1 : 0}|${nearBike ? 1 : 0}`;
+    const stateChanged = promptKey !== this.lastPromptKey || bannerVisible !== this.lastBannerVisible;
+
+    if (stateChanged || this.hudTimer >= 0.25) {
+      this.lastPromptKey = promptKey;
+      this.lastBannerVisible = bannerVisible;
+      if (this.hudTimer >= 0.25) {
+        if (this.fpsAccum > 0) {
+          this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
+        }
+        this.fpsAccum = 0;
+        this.fpsFrames = 0;
+        this.hudTimer = 0;
       }
-      this.fpsAccum = 0;
-      this.fpsFrames = 0;
-      this.hudTimer = 0;
       this.emitHud();
     }
 
@@ -1441,6 +1619,10 @@ export class PaintedValleyEngine {
     window.removeEventListener('pointerup', this.handlePointerUp);
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('pointercancel', this.handlePointerUp);
+    dom.removeEventListener('lostpointercapture', this.handlePointerUp);
+    dom.removeEventListener('contextmenu', this.handlePreventDefault);
+    dom.removeEventListener('dragstart', this.handlePreventDefault);
     dom.removeEventListener('wheel', this.handleWheel);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);

@@ -141,7 +141,7 @@ export class ValleyAudio {
   }
 
   private playStep(vol: number) {
-    if (!this.ctx || !this.sfxGain) return;
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -157,7 +157,7 @@ export class ValleyAudio {
   }
 
   playBell() {
-    if (!this.started || !this.ctx || !this.sfxGain) return;
+    if (!this.started || !this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     // Classic bright brass double-ring bicycle bell!
     [0, 0.14].forEach((offset) => {
@@ -187,6 +187,13 @@ export class ValleyAudio {
       void this.ctx.close().catch(() => undefined);
       this.ctx = null;
     }
+    this.masterGain = null;
+    this.ambGain = null;
+    this.sfxGain = null;
+    this.windGain = null;
+    this.riverGain = null;
+    this.tireGain = null;
+    this.windFilter = null;
     this.started = false;
   }
 }

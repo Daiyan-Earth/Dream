@@ -253,6 +253,9 @@ select:focus-visible {
   font-weight: 500;
   color: var(--ink);
   box-shadow: 0 4px 16px rgba(24, 20, 16, 0.14);
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
 }

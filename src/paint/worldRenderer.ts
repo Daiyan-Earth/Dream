@@ -13,12 +13,19 @@ import { createStream } from '../world/rng';
 import { PaintTextures } from './atlas';
 import { SEASON_PALETTES } from './palettes';
 import {
+  createAlpineMountainMaterial,
+  createFernMaterial,
   createFoliageStrokeMaterial,
   createGrassStrokeMaterial,
+  createLupineMaterial,
+  createMossyStoneMaterial,
   createPaintedSolidMaterial,
   createPaintedTerrainMaterial,
   createPaintedWaterMaterial,
+  createPineBoughMaterial,
   createSkyAuroraMaterial,
+  createWaterfallMaterial,
+  createWildflowerMaterial,
   PaintUniforms,
 } from './shaders';
 
@@ -74,7 +81,8 @@ function buildWaterRibbon(
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
-      indices.push(a, c, b, b, c, d);
+      // Upward-facing (+Y) CCW winding so water surface is visible from above!
+      indices.push(a, b, c, b, d, c);
     }
   }
 
@@ -84,8 +92,293 @@ function buildWaterRibbon(
   geo.setIndex(indices);
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, material);
-  mesh.receiveShadow = true;
   return mesh;
+}
+
+/**
+ * Merges static non-animated child meshes sharing the same material into one Mesh per material.
+ * Cuts hundreds of architectural draw calls down to ~20 while keeping animated objects untouched.
+ */
+function batchStaticMeshesByMaterial(
+  source: THREE.Group,
+  skipSet: Set<THREE.Object3D>,
+  track: <T extends { dispose: () => void }>(item: T) => T,
+): THREE.Group {
+  source.updateMatrixWorld(true);
+  const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; totalVerts: number }>();
+  const toRemove: THREE.Mesh[] = [];
+
+  const isSkipped = (obj: THREE.Object3D): boolean => {
+    let cur: THREE.Object3D | null = obj;
+    while (cur && cur !== source) {
+      if (skipSet.has(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  source.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (isSkipped(obj)) return;
+    const mat = obj.material;
+    if (Array.isArray(mat)) return;
+
+    const raw = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+    raw.applyMatrix4(obj.matrixWorld);
+    if (!raw.attributes.normal) {
+      raw.computeVertexNormals();
+    }
+    const vertCount = raw.attributes.position.count;
+    let bucket = buckets.get(mat);
+    if (!bucket) {
+      bucket = { geos: [], totalVerts: 0 };
+      buckets.set(mat, bucket);
+    }
+    bucket.geos.push(raw);
+    bucket.totalVerts += vertCount;
+    toRemove.push(obj);
+  });
+
+  toRemove.forEach((m) => m.parent?.remove(m));
+
+  const out = new THREE.Group();
+  buckets.forEach((bucket, mat) => {
+    if (bucket.totalVerts === 0) return;
+    const positions = new Float32Array(bucket.totalVerts * 3);
+    const normals = new Float32Array(bucket.totalVerts * 3);
+    const hasAllUvs = bucket.geos.every((g) => Boolean(g.attributes.uv));
+    const uvs = hasAllUvs ? new Float32Array(bucket.totalVerts * 2) : null;
+    let offset = 0;
+    let uvOffset = 0;
+    for (const g of bucket.geos) {
+      const p = g.attributes.position.array as Float32Array;
+      const n = g.attributes.normal.array as Float32Array;
+      positions.set(p, offset);
+      normals.set(n, offset);
+      offset += p.length;
+      if (uvs) {
+        const u = g.attributes.uv.array as Float32Array;
+        uvs.set(u, uvOffset);
+        uvOffset += u.length;
+      }
+      g.dispose();
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    if (uvs) {
+      merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    }
+    merged.computeBoundingSphere();
+    track(merged);
+    out.add(new THREE.Mesh(merged, mat));
+  });
+  return out;
+}
+
+/**
+ * Builds a lush 3-plane crossed grass tuft (0°, 60°, 120°) merged into one tiny BufferGeometry
+ * so grass looks rich and volumetric from every viewing angle in a single InstancedMesh draw call.
+ */
+function buildCrossedGrassTuft(): THREE.BufferGeometry {
+  const planes: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 3; i++) {
+    const p = new THREE.PlaneGeometry(1.38, 0.88, 1, 1);
+    p.translate(0, 0.41, 0);
+    p.rotateY((i * Math.PI) / 3);
+    planes.push(p.toNonIndexed());
+    p.dispose();
+  }
+  const totalVerts = planes.reduce((acc, g) => acc + g.attributes.position.count, 0);
+  const pos = new Float32Array(totalVerts * 3);
+  const nrm = new Float32Array(totalVerts * 3);
+  const uv = new Float32Array(totalVerts * 2);
+  let vo = 0;
+  let uo = 0;
+  for (const g of planes) {
+    pos.set(g.attributes.position.array as Float32Array, vo);
+    nrm.set(g.attributes.normal.array as Float32Array, vo);
+    uv.set(g.attributes.uv.array as Float32Array, uo);
+    vo += g.attributes.position.array.length;
+    uo += g.attributes.uv.array.length;
+    g.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Faceted angular granite boulder with slightly flattened top planes so thick emerald moss caps naturally.
+ */
+function buildFacetedBoulderGeo(seed: number): THREE.BufferGeometry {
+  const rng = createStream(1, seed, 'faceted_boulder');
+  const base = new THREE.DodecahedronGeometry(1.0, 1);
+  const pos = base.attributes.position;
+  // Deterministic ridge planes for chiseled alpine granite facets
+  const dirs: THREE.Vector3[] = [];
+  for (let i = 0; i < 4; i++) {
+    dirs.push(new THREE.Vector3(rng.range(-1, 1), rng.range(-0.4, 0.8), rng.range(-1, 1)).normalize());
+  }
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    let r = 1.0 + Math.sin(v.x * 2.8 + v.z * 2.1 + seed) * 0.14;
+    for (const d of dirs) {
+      const p = v.dot(d);
+      if (p > 0.58) r *= 0.86;
+    }
+    v.multiplyScalar(r);
+    // Gently flatten top plateau to catch mossy turf carpet
+    if (v.y > 0.44) {
+      v.y = 0.44 + (v.y - 0.44) * 0.36;
+    }
+    if (v.y < -0.58) {
+      v.y = -0.58 + (v.y + 0.58) * 0.35;
+    }
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  const nonIdx = base.toNonIndexed();
+  base.dispose();
+  nonIdx.computeVertexNormals();
+  nonIdx.computeBoundingSphere();
+  return nonIdx;
+}
+
+/**
+ * Seamless broad alpine massif mountain geometry built from a continuous displaced grid
+ * with ridged granite arêtes and wide concave foothills (zero cone seams, zero torn tips, zero floating base).
+ */
+function buildAlpineRidgeGeo(
+  seed: number,
+  radiusX: number,
+  radiusZ: number,
+  height: number,
+): THREE.BufferGeometry {
+  const segsX = 28;
+  const segsZ = 20;
+  const geo = new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2, segsX, segsZ);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  const ph1 = (seed % 97) * 0.13;
+  const ph2 = (seed % 61) * 0.21;
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const nx = x / radiusX;
+    const nz = z / radiusZ;
+    const r = Math.hypot(nx, nz);
+    // Smooth wide concave mountain skirt that sinks flush to y = 0 at perimeter
+    const falloff = Math.pow(Math.max(0, 1 - Math.min(1, r)), 1.55);
+
+    // Deterministic ridged alpine crest waves (identical at shared vertices -> zero tears!)
+    const ridgeA = 1 - Math.abs(Math.sin(nx * 2.1 + nz * 1.4 + ph1));
+    const ridgeB = 1 - Math.abs(Math.cos(nx * 3.7 - nz * 2.8 + ph2));
+    const ridgeC = 1 - Math.abs(Math.sin(nx * 6.3 + nz * 5.1 + ph1 * 1.7));
+    const crags = 0.52 + ridgeA * 0.34 + ridgeB * 0.22 + ridgeC * 0.10;
+
+    // Slight elongated saddle ridge shape
+    const spine = Math.exp(-Math.pow(nz * 1.25, 2));
+    const h = height * falloff * (0.68 + 0.32 * spine) * crags;
+    pos.setY(i, h);
+  }
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Crossed two-plane upright lupine flower spike geometry (bottom pivot flush with ground).
+ */
+function buildLupineSpikeGeo(): THREE.BufferGeometry {
+  const planes: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 2; i++) {
+    const p = new THREE.PlaneGeometry(0.58, 1.24, 1, 1);
+    p.translate(0, 0.58, 0);
+    p.rotateY((i * Math.PI) / 2 + 0.35);
+    planes.push(p.toNonIndexed());
+    p.dispose();
+  }
+  return mergeSimpleGeos(planes);
+}
+
+/**
+ * Arched 4-frond radiating alpine fern clump geometry (bottom pivot flush with ground).
+ */
+function buildFernClumpGeo(): THREE.BufferGeometry {
+  const planes: THREE.BufferGeometry[] = [];
+  const count = 4;
+  for (let i = 0; i < count; i++) {
+    const p = new THREE.PlaneGeometry(0.62, 1.28, 1, 2);
+    // Curve frond gracefully outward into a natural drooping arch
+    const pos = p.attributes.position;
+    for (let v = 0; v < pos.count; v++) {
+      const ly = pos.getY(v) + 0.64; // 0 base -> 1.28 tip
+      const t = ly / 1.28;
+      pos.setY(v, Math.sin(t * Math.PI * 0.52) * 0.72);
+      pos.setZ(v, Math.pow(t, 1.2) * 0.95);
+    }
+    p.rotateY((i / count) * Math.PI * 2 + 0.25);
+    p.computeVertexNormals();
+    planes.push(p.toNonIndexed());
+    p.dispose();
+  }
+  return mergeSimpleGeos(planes);
+}
+
+/**
+ * Single full drooping pine/spruce needle bough plane pivoted at its trunk attachment stem.
+ */
+function buildPineBoughGeo(): THREE.BufferGeometry {
+  const p = new THREE.PlaneGeometry(2.85, 3.25, 1, 2);
+  p.translate(0, 1.5, 0);
+  // Arch bough gently outward & downward like real alpine spruce branches
+  const pos = p.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const ly = pos.getY(i);
+    const t = Math.max(0, ly / 3.25);
+    pos.setZ(i, -Math.pow(t, 1.45) * 0.85);
+  }
+  p.rotateX(Math.PI * 0.5 + 0.52); // fuller downward-angled skirt readable from side & eye level!
+  p.computeVertexNormals();
+  return p;
+}
+
+function mergeSimpleGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const total = parts.reduce((sum, g) => sum + g.attributes.position.count, 0);
+  const pos = new Float32Array(total * 3);
+  const nrm = new Float32Array(total * 3);
+  const uv = new Float32Array(total * 2);
+  let po = 0;
+  let uo = 0;
+  for (const g of parts) {
+    pos.set(g.attributes.position.array as Float32Array, po);
+    nrm.set(g.attributes.normal.array as Float32Array, po);
+    uv.set(g.attributes.uv.array as Float32Array, uo);
+    po += g.attributes.position.array.length;
+    uo += g.attributes.uv.array.length;
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function pushMatrix(buf: number[], m: THREE.Matrix4) {
+  const e = m.elements;
+  for (let i = 0; i < 16; i++) buf.push(e[i]);
+}
+
+function writeMatrices(im: THREE.InstancedMesh, buf: number[]) {
+  (im.instanceMatrix.array as Float32Array).set(buf);
+  im.instanceMatrix.needsUpdate = true;
 }
 
 export function buildWorldVisuals(
@@ -93,6 +386,7 @@ export function buildWorldVisuals(
   textures: PaintTextures,
   uniforms: PaintUniforms,
   quality: QualityPreset = 'balanced',
+  initialSeason: Season = 'autumn',
 ): WorldVisuals {
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
@@ -126,6 +420,7 @@ export function buildWorldVisuals(
       doubleSide?: boolean;
       useLocalSpace?: boolean;
       relief?: number;
+      map?: THREE.Texture;
     },
   ) => {
     let m = matCache.get(key);
@@ -142,6 +437,7 @@ export function buildWorldVisuals(
           doubleSide: opts?.doubleSide,
           useLocalSpace: opts?.useLocalSpace,
           relief: opts?.relief,
+          map: opts?.map,
         }),
       );
       matCache.set(key, m);
@@ -149,12 +445,27 @@ export function buildWorldVisuals(
     return m;
   };
 
-  const stoneMat = getSolidMat('stone', 0x8f8880, 0.36, { relief: 1.2 });
-  const darkStoneMat = getSolidMat('dark_stone', 0x696460, 0.4, { relief: 1.2 });
-  const woodMat = getSolidMat('wood', 0x6b4f39, 0.55);
-  const darkWoodMat = getSolidMat('dark_wood', 0x453224, 0.6);
-  const barkMat = getSolidMat('bark', 0x4e392d, 0.72, { relief: 1.3 });
-  const birchBarkMat = getSolidMat('birch_bark', 0xd6cfc3, 0.65, { relief: 1.1 });
+  // Architectural masonry stone (bridges/walls/foundations) vs moss-capped alpine granite (boulders/cliffs/arch)
+  const stoneMat = getSolidMat('stone', 0x899199, 0.36, { relief: 1.25 });
+  const darkStoneMat = getSolidMat('dark_stone', 0x5c6672, 0.4, { relief: 1.25 });
+  const mossyRockMat = track(
+    createMossyStoneMaterial(textures.brushGrain, uniforms, {
+      tint: 0x808e9e,
+      mossAmount: 1.0,
+      scale: 0.28,
+    }),
+  );
+  const mossyCliffMat = track(
+    createMossyStoneMaterial(textures.brushGrain, uniforms, {
+      tint: 0x627080,
+      mossAmount: 0.85,
+      scale: 0.14,
+    }),
+  );
+  const woodMat = getSolidMat('wood', 0x7a573d, 0.58);
+  const darkWoodMat = getSolidMat('dark_wood', 0x4f3828, 0.62);
+  const barkMat = getSolidMat('bark', 0x472f22, 0.72, { relief: 1.3 });
+  const birchBarkMat = getSolidMat('birch_bark', 0xfaf7f2, 0.5, { relief: 0.9, map: textures.birchBark });
   const blueGateMat = getSolidMat('blue_gate', 0x3b6c88, 0.5);
   const cairnMat = getSolidMat('cairn', 0xe6e1d5, 0.5);
   const pennantMat = getSolidMat('pennant', 0xe0a23f, 0.7, { doubleSide: true, snowCap: false });
@@ -187,15 +498,15 @@ export function buildWorldVisuals(
   );
   animated.lanternGlassMats.push(lanternGlassMat);
 
-  // 1. SKY DOME + AURORA
-  const skyGeo = track(new THREE.SphereGeometry(720, 32, 20));
+  // 1. SKY DOME + AURORA (wide enough to enclose distant alpine mountain massif cleanly)
+  const skyGeo = track(new THREE.SphereGeometry(1050, 32, 20));
   const skyMat = track(createSkyAuroraMaterial(textures.brushGrain, uniforms));
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
   skyMesh.frustumCulled = false;
 
-  // 2. PAINTED VALLEY TERRAIN (880 x 880 m extended seamlessly into perimeter mountains)
+  // 2. PAINTED VALLEY TERRAIN (880 x 880 m with smoother 216x216 mesh so roads & hills never polygon-clip!)
   const terrainSpan = 880;
-  const segs = 168;
+  const segs = 216;
   const terrainGeo = track(new THREE.PlaneGeometry(terrainSpan, terrainSpan, segs, segs));
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -203,6 +514,7 @@ export function buildWorldVisuals(
   const vertCount = posAttr.count;
   const paintMasks = new Float32Array(vertCount * 4);
   const flowDirs = new Float32Array(vertCount * 2);
+  const shoreMasks = new Float32Array(vertCount);
 
   const cw = world.landmarks.copper_wood;
   const rf = world.landmarks.ribbon_fields;
@@ -215,6 +527,7 @@ export function buildWorldVisuals(
     posAttr.setY(i, y);
 
     const ri = world.roadInfoAt(x, z);
+    const wi = world.riverInfoAt(x, z);
     // Estimate two worn wheel tracks using road perpendicular distance approximation
     const trackNoise = 0.48 + 0.52 * Math.sin(x * 0.22 + z * 0.18);
     const trackMask = ri.factor * (ri.kind === 'main' ? 0.85 : ri.kind === 'cycle' ? 0.65 : 0.35) * trackNoise;
@@ -228,6 +541,9 @@ export function buildWorldVisuals(
     const cropHint = Math.max(0, 1 - fieldsDist / 65) * 0.25;
     const ridgeRock = Math.max(0, 1 - Math.hypot(x - nr.x, z - nr.z) / 145) * 0.2;
 
+    // Tight accurate shoreline gravel/wetness only inside water edge + 2.4m bank rim
+    shoreMasks[i] = wi.distToEdge < 2.6 ? Math.max(0, Math.min(1, 1 - wi.distToEdge / 2.6)) : 0;
+
     paintMasks[i * 4 + 0] = ri.factor;
     paintMasks[i * 4 + 1] = trackMask;
     paintMasks[i * 4 + 2] = Math.min(1, litter + cropHint * 0.25);
@@ -237,7 +553,6 @@ export function buildWorldVisuals(
       flowDirs[i * 2 + 0] = ri.tx;
       flowDirs[i * 2 + 1] = ri.tz;
     } else {
-      // Contour flow fallback from gentle terrain angle
       flowDirs[i * 2 + 0] = 0.82;
       flowDirs[i * 2 + 1] = 0.56;
     }
@@ -245,61 +560,179 @@ export function buildWorldVisuals(
 
   terrainGeo.setAttribute('aPaintMask', new THREE.BufferAttribute(paintMasks, 4));
   terrainGeo.setAttribute('aFlowDir', new THREE.BufferAttribute(flowDirs, 2));
+  terrainGeo.setAttribute('aShoreMask', new THREE.BufferAttribute(shoreMasks, 1));
   terrainGeo.computeVertexNormals();
 
   const terrainMat = track(createPaintedTerrainMaterial(textures.brushGrain, uniforms));
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
-  terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
-  // 3. WATER: RIVER, POND, OUTLET, WATERFALL
+  // Static architecture container merged by material at the end for minimal draw calls
+  const staticGroup = new THREE.Group();
+  group.add(staticGroup);
+
+  // 3. WATER: RIVER, POND, OUTLET, ANIMATED WATERFALL & LILY PADS
   const waterMat = track(createPaintedWaterMaterial(textures.brushGrain, uniforms));
   waterMat.uniforms.uBridgeX.value = world.bridges[0].x;
   waterMat.uniforms.uBridgeZ.value = world.bridges[0].z;
+  waterMat.uniforms.uFallX.value = world.waterfall.x;
+  waterMat.uniforms.uFallZ.value = world.waterfall.z;
 
-  group.add(trackAndReturn(buildWaterRibbon(world.river, waterMat, 1.4), track));
-  group.add(trackAndReturn(buildWaterRibbon(world.outlet, waterMat, 1.1), track));
+  group.add(trackAndReturn(buildWaterRibbon(world.river, waterMat, 1.8), track));
+  group.add(trackAndReturn(buildWaterRibbon(world.outlet, waterMat, 1.4), track));
 
-  const pondGeo = track(new THREE.CircleGeometry(1, 36));
+  const pondGeo = track(new THREE.CircleGeometry(1, 44));
   pondGeo.rotateX(-Math.PI / 2);
-  pondGeo.scale(world.pond.radiusX + 2.5, 1, world.pond.radiusZ + 2.5);
+  pondGeo.scale(world.pond.radiusX + 3.0, 1, world.pond.radiusZ + 3.0);
   const pondMesh = new THREE.Mesh(pondGeo, waterMat);
   pondMesh.position.set(world.pond.x, world.pond.waterY, world.pond.z);
   group.add(pondMesh);
 
-  // Waterfall curtain at eastern bluff
-  const fallGeo = track(new THREE.PlaneGeometry(11, world.waterfall.drop, 8, 8));
-  const fallMat = track(
-    createPaintedSolidMaterial({
-      color: 0xb7dce5,
-      brushTex: textures.brushGrain,
-      uniforms,
-      scale: 0.45,
-      snowCap: false,
-      doubleSide: true,
-    }),
-  );
+  // Reedwater pond lily pads & blossoms!
+  const lilyMat = getSolidMat('lily_pad', 0x3b6e44, 0.9, { snowCap: false });
+  const lilyBloomMat = getSolidMat('lily_bloom', 0xf3d4d9, 1.2, { snowCap: false });
+  const padGeo = track(new THREE.CircleGeometry(0.62, 10, 0.25, Math.PI * 1.82));
+  padGeo.rotateX(-Math.PI / 2);
+  const bloomGeo = track(new THREE.ConeGeometry(0.16, 0.14, 6));
+  bloomGeo.rotateX(Math.PI);
+  const lRng = createStream(1, world.seed, 'pond_lilies');
+  for (let i = 0; i < 24; i++) {
+    const a = lRng.range(0, Math.PI * 2);
+    const rr = lRng.range(0.32, 0.84);
+    const lx = world.pond.x + Math.cos(a) * world.pond.radiusX * rr;
+    const lz = world.pond.z + Math.sin(a) * world.pond.radiusZ * rr;
+    const pad = new THREE.Mesh(padGeo, lilyMat);
+    const sc = lRng.range(0.7, 1.45);
+    pad.scale.setScalar(sc);
+    pad.position.set(lx, world.pond.waterY + 0.04, lz);
+    pad.rotation.y = lRng.range(0, Math.PI * 2);
+    staticGroup.add(pad);
+    if (i % 3 === 0) {
+      const bl = new THREE.Mesh(bloomGeo, lilyBloomMat);
+      bl.position.set(lx, world.pond.waterY + 0.1, lz);
+      staticGroup.add(bl);
+    }
+  }
+
+  // Animated curved cascading Waterfall curtain + billowing base mist puffs
+  const fallGeo = track(new THREE.PlaneGeometry(12.5, world.waterfall.drop * 1.05, 10, 12));
+  const fPos = fallGeo.attributes.position;
+  for (let i = 0; i < fPos.count; i++) {
+    const v = (fPos.getY(i) / (world.waterfall.drop * 1.05)) + 0.5; // 0 bottom, 1 top
+    fPos.setZ(i, Math.pow(1 - v, 1.8) * 3.2);
+  }
+  fallGeo.computeVertexNormals();
+  const fallMat = track(createWaterfallMaterial(textures.brushGrain, uniforms));
   const fallMesh = new THREE.Mesh(fallGeo, fallMat);
-  fallMesh.position.set(world.waterfall.x, world.waterfall.y - world.waterfall.drop * 0.3, world.waterfall.z);
+  fallMesh.position.set(world.waterfall.x, world.waterfall.y - world.waterfall.drop * 0.28, world.waterfall.z);
   fallMesh.rotation.y = Math.PI * 0.5;
   group.add(fallMesh);
 
-  // 4. DISTANT NATURAL ROCK ARCH SILHOUETTE (eastern high ridge, inspired by Reference 2!)
+  // Moss-capped faceted granite cliff bluff wall & boulders framing waterfall lip and plunge pool
+  const fBoulderGeo = track(buildFacetedBoulderGeo(world.seed + 77));
+  const fBoulderSpots: Array<[number, number, number, number, number, number]> = [
+    // Solid stratified dark granite backing cliff directly behind cascading water
+    [4.4, -0.05, 0.0, 5.2, 10.2, 14.5],
+    [3.8, 0.28, -9.2, 5.8, 9.6, 6.8],
+    [3.8, 0.26, 9.4, 6.0, 9.4, 7.2],
+    // Stepped angular side framing cliffs & lip ledge
+    [-0.5, 0.42, -7.8, 4.8, 6.8, 4.6],
+    [-0.5, 0.42, 7.8, 5.2, 6.4, 4.8],
+    [-2.5, -0.58, -8.5, 5.6, 3.8, 4.8],
+    [-2.8, -0.62, 8.6, 6.0, 4.1, 5.2],
+    [1.8, 0.48, 0.0, 3.0, 2.1, 8.8],
+  ];
+  fBoulderSpots.forEach(([ox, hy, oz, sx, sy, sz], i) => {
+    const bm = new THREE.Mesh(fBoulderGeo, mossyCliffMat);
+    bm.position.set(
+      world.waterfall.x + ox,
+      world.waterfall.y + world.waterfall.drop * hy,
+      world.waterfall.z + oz,
+    );
+    bm.scale.set(sx, sy, sz);
+    bm.rotation.set(i * 0.14, i * 1.1, i * 0.08);
+    staticGroup.add(bm);
+  });
+
+  const mistMat = track(
+    new THREE.SpriteMaterial({
+      map: textures.softParticle,
+      color: 0xe6f2f6,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    }),
+  );
+  for (let i = 0; i < 8; i++) {
+    const sp = new THREE.Sprite(mistMat);
+    sp.position.set(
+      world.waterfall.x - 1.8 - (i % 3) * 1.5,
+      world.waterfall.y - world.waterfall.drop * 0.62 + (i % 2) * 1.9,
+      world.waterfall.z + (i - 3.5) * 2.1,
+    );
+    sp.scale.set(7.5 + (i % 2) * 2.8, 5.0 + (i % 3) * 1.6, 1);
+    group.add(sp);
+  }
+
+  // 4. RUGGED NATURAL MOSS-CAPPED GRANITE ARCH + TOWERING ALPINE MOUNTAIN RING
   const archGroup = new THREE.Group();
-  const archCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-28, -4, 0),
-    new THREE.Vector3(-22, 24, 0),
-    new THREE.Vector3(0, 38, 0),
-    new THREE.Vector3(24, 22, 0),
-    new THREE.Vector3(30, -4, 0),
-  ]);
-  const archGeo = track(new THREE.TubeGeometry(archCurve, 22, 7.2, 8, false));
-  const archMesh = new THREE.Mesh(archGeo, darkStoneMat);
-  archMesh.scale.set(1, 1, 0.72);
-  archGroup.add(archMesh);
+  const aRng = createStream(1, world.seed, 'rock_arch');
+  const archSegs = 13;
+  for (let i = 0; i < archSegs; i++) {
+    const t = i / (archSegs - 1);
+    const angle = Math.PI * (1 - t); // left base -> crown -> right base
+    const ax = Math.cos(angle) * 26;
+    const ay = Math.sin(angle) * 29 - 3;
+    const az = aRng.range(-1.8, 1.8);
+    const rock = new THREE.Mesh(fBoulderGeo, mossyCliffMat);
+    const crownThin = 1 - Math.sin(angle) * 0.25;
+    rock.position.set(ax, ay, az);
+    rock.scale.set(
+      aRng.range(7.2, 10.2) * crownThin,
+      aRng.range(5.8, 9.2) * crownThin,
+      aRng.range(5.2, 7.6),
+    );
+    rock.rotation.set(aRng.range(-0.25, 0.25), aRng.range(0, 6.28), (angle - Math.PI * 0.5) * 0.65);
+    archGroup.add(rock);
+  }
+  // Grounded granite buttress footings anchoring both legs deeply into the hillside
+  for (const side of [-1, 1]) {
+    const foot = new THREE.Mesh(fBoulderGeo, mossyCliffMat);
+    foot.position.set(side * 27, -6, 0);
+    foot.scale.set(13, 12, 10);
+    archGroup.add(foot);
+  }
   archGroup.position.set(world.archLandmark.x, world.archLandmark.y, world.archLandmark.z);
   archGroup.rotation.y = world.archLandmark.yaw;
-  group.add(archGroup);
+  staticGroup.add(archGroup);
+
+  // Grand distant alpine mountain range ONLY across the northern horizon (~95° scenic backdrop),
+  // leaving the rest of the 360° valley horizon wide open to sky, rolling hills & pine meadows!
+  const mountainMat = track(createAlpineMountainMaterial(textures.brushGrain, uniforms));
+  const mRng = createStream(1, world.seed, 'alpine_mountains');
+  const massifDefs: Array<{ x: number; z: number; rx: number; rz: number; h: number; yaw: number; seed: number }> = [
+    // Colossal central hero peak framed beyond Reedwater / Stonebow / Mill Green
+    { x: -18, z: -495, rx: 165, rz: 120, h: 215, yaw: 0.12, seed: 11 },
+    // Flanking majestic left & right sister summits
+    { x: -185, z: -465, rx: 145, rz: 110, h: 175, yaw: -0.28, seed: 23 },
+    { x: 165, z: -470, rx: 150, rz: 112, h: 185, yaw: 0.34, seed: 37 },
+    // Sweeping low connecting shoulder ridges tapering gently down into open horizon
+    { x: -335, z: -415, rx: 140, rz: 105, h: 118, yaw: -0.52, seed: 47 },
+    { x: 315, z: -420, rx: 138, rz: 102, h: 122, yaw: 0.48, seed: 59 },
+    // Soft secondary mid-ridge tucked behind the main massif for true layered depth
+    { x: -98, z: -535, rx: 175, rz: 115, h: 190, yaw: -0.08, seed: 71 },
+    { x: 92, z: -530, rx: 160, rz: 110, h: 170, yaw: 0.18, seed: 83 },
+    // Two gentle, low faraway foothills off the eastern/western flanks (never blocking the sky!)
+    { x: 465, z: -180, rx: 155, rz: 120, h: 72, yaw: 1.15, seed: 97 },
+    { x: -475, z: -145, rx: 150, rz: 118, h: 66, yaw: -1.12, seed: 109 },
+  ];
+  massifDefs.forEach((def) => {
+    const geo = track(buildAlpineRidgeGeo(world.seed + def.seed, def.rx, def.rz, def.h));
+    const peak = new THREE.Mesh(geo, mountainMat);
+    peak.position.set(def.x + mRng.range(-12, 12), -24, def.z + mRng.range(-10, 10));
+    peak.rotation.y = def.yaw;
+    group.add(peak);
+  });
 
   // 5. BRIDGES (Stonebow Bridge & West Footbridge)
   const buildBridge = (b: BridgeSpec) => {
@@ -331,8 +764,6 @@ export function buildWorldVisuals(
       const plank = new THREE.Mesh(plankGeo, deckMat);
       plank.position.set(0, h - 0.24, localZ);
       plank.rotation.x = pitch;
-      plank.receiveShadow = true;
-      plank.castShadow = true;
       bg.add(plank);
 
       // Parapet / railing along span
@@ -362,18 +793,18 @@ export function buildWorldVisuals(
         bg.add(pier);
       }
 
-      // Stone arch fascia sides
+      // Stone arch fascia rib tucked cleanly UNDER the deck (zero floating hoop above parapet!)
       const archCurveL = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, b.riverY - 0.5, -b.length * 0.46),
-        new THREE.Vector3(0, b.deckY + 0.2, -b.length * 0.22),
-        new THREE.Vector3(0, b.deckY + 0.65, 0),
-        new THREE.Vector3(0, b.deckY + 0.2, b.length * 0.22),
-        new THREE.Vector3(0, b.riverY - 0.5, b.length * 0.46),
+        new THREE.Vector3(0, b.riverY - 0.5, -b.length * 0.44),
+        new THREE.Vector3(0, b.deckY - 1.35, -b.length * 0.22),
+        new THREE.Vector3(0, b.deckY - 0.62, 0),
+        new THREE.Vector3(0, b.deckY - 1.35, b.length * 0.22),
+        new THREE.Vector3(0, b.riverY - 0.5, b.length * 0.44),
       ]);
-      const archRibGeo = track(new THREE.TubeGeometry(archCurveL, 18, 0.52, 6, false));
+      const archRibGeo = track(new THREE.TubeGeometry(archCurveL, 18, 0.48, 6, false));
       for (const side of [-1, 1]) {
         const rib = new THREE.Mesh(archRibGeo, darkStoneMat);
-        rib.position.x = side * (b.halfWidth + 0.05);
+        rib.position.x = side * (b.halfWidth + 0.08);
         bg.add(rib);
       }
 
@@ -395,16 +826,64 @@ export function buildWorldVisuals(
         }
       }
     } else {
-      // Timber top rail
-      const railGeo = track(new THREE.BoxGeometry(0.14, 0.14, b.length + 2.6));
-      for (const side of [-1, 1]) {
-        const r = new THREE.Mesh(railGeo, railMat);
-        r.position.set(side * (b.halfWidth + 0.08), b.deckY + 1.15, 0);
-        bg.add(r);
+      // Weathered arched side stringers, pitched continuous timber handrails, stone end abutments & cozy cap lanterns!
+      const stringerGeo = track(new THREE.BoxGeometry(0.24, 0.48, segLen + 0.18));
+      const pitchedRailGeo = track(new THREE.BoxGeometry(0.16, 0.14, segLen + 0.22));
+      const capGeo = track(new THREE.BoxGeometry(0.42, 0.1, 0.42));
+      const bulbGeo = track(new THREE.BoxGeometry(0.2, 0.26, 0.2));
+      for (let i = 0; i < steps; i++) {
+        const localZ = -totalHalf + (i + 0.5) * segLen;
+        const wx = b.x + b.dirX * localZ;
+        const wz = b.z + b.dirZ * localZ;
+        const h = world.deckHeightAt(wx, wz) ?? b.deckY;
+        const nextH = world.deckHeightAt(wx + b.dirX * 1.0, wz + b.dirZ * 1.0) ?? h;
+        const prevH = world.deckHeightAt(wx - b.dirX * 1.0, wz - b.dirZ * 1.0) ?? h;
+        const pitch = Math.atan2(prevH - nextH, 2.0);
+        for (const side of [-1, 1]) {
+          const sx = side * (b.halfWidth + 0.12);
+          const str = new THREE.Mesh(stringerGeo, railMat);
+          str.position.set(sx, h - 0.18, localZ);
+          str.rotation.x = pitch;
+          bg.add(str);
+          if (Math.abs(localZ) <= b.length * 0.5 + 1.8) {
+            const topRail = new THREE.Mesh(pitchedRailGeo, woodMat);
+            topRail.position.set(sx, h + 1.02, localZ);
+            topRail.rotation.x = pitch;
+            bg.add(topRail);
+            const midRail = new THREE.Mesh(pitchedRailGeo, railMat);
+            midRail.scale.set(0.65, 0.65, 1.0);
+            midRail.position.set(sx, h + 0.56, localZ);
+            midRail.rotation.x = pitch;
+            bg.add(midRail);
+          }
+        }
+      }
+      // Stone abutment aprons & warm end post lanterns
+      const abutGeo = track(new THREE.BoxGeometry(b.halfWidth * 2 + 1.3, 1.6, 2.2));
+      for (const ez of [-b.length * 0.5 - 1.8, b.length * 0.5 + 1.8]) {
+        const wx = b.x + b.dirX * ez;
+        const wz = b.z + b.dirZ * ez;
+        const eh = world.deckHeightAt(wx, wz) ?? b.deckY;
+        const abut = new THREE.Mesh(abutGeo, stoneMat);
+        abut.position.set(0, eh - 0.85, ez);
+        bg.add(abut);
+        for (const side of [-1, 1]) {
+          const bx = side * (b.halfWidth + 0.12);
+          const cap = new THREE.Mesh(capGeo, darkWoodMat);
+          cap.position.set(bx, eh + 1.08, ez);
+          bg.add(cap);
+          const bulb = new THREE.Mesh(bulbGeo, lanternGlassMat);
+          bulb.position.set(bx, eh + 1.26, ez);
+          bg.add(bulb);
+          const lid = new THREE.Mesh(capGeo, ironMat);
+          lid.scale.set(0.76, 0.7, 0.76);
+          lid.position.set(bx, eh + 1.42, ez);
+          bg.add(lid);
+        }
       }
     }
 
-    group.add(bg);
+    staticGroup.add(bg);
   };
 
   world.bridges.forEach(buildBridge);
@@ -425,15 +904,12 @@ export function buildWorldVisuals(
       const towerGeo = track(new THREE.CylinderGeometry(2.65, 3.85, b.height - 2.0, 8));
       const tower = new THREE.Mesh(towerGeo, getSolidMat(`wall_${b.wallColor}`, b.wallColor, 0.34));
       tower.position.y = 2.0 + (b.height - 2.0) * 0.5;
-      tower.castShadow = true;
-      tower.receiveShadow = true;
       bg.add(tower);
 
       // Curved slate cap roof
       const capGeo = track(new THREE.ConeGeometry(3.45, b.roofHeight, 8));
       const cap = new THREE.Mesh(capGeo, getSolidMat(`roof_${b.roofColor}`, b.roofColor, 0.45));
       cap.position.y = b.height + b.roofHeight * 0.45;
-      cap.castShadow = true;
       bg.add(cap);
 
       // Timber collar balcony
@@ -484,7 +960,7 @@ export function buildWorldVisuals(
       }
       bg.add(sailsPivot);
       animated.windmillSails = sailsPivot;
-      group.add(bg);
+      staticGroup.add(bg);
       return;
     }
 
@@ -513,7 +989,7 @@ export function buildWorldVisuals(
       jet.rotation.x = Math.PI;
       bg.add(jet);
       animated.fountainJet = jet;
-      group.add(bg);
+      staticGroup.add(bg);
       return;
     }
 
@@ -529,7 +1005,7 @@ export function buildWorldVisuals(
           bg.add(p);
         }
       }
-      group.add(bg);
+      staticGroup.add(bg);
       return;
     }
 
@@ -545,8 +1021,6 @@ export function buildWorldVisuals(
 
     const body = new THREE.Mesh(track(new THREE.BoxGeometry(b.width, b.height, b.depth)), wallMat);
     body.position.y = b.height * 0.5 + 0.4;
-    body.castShadow = true;
-    body.receiveShadow = true;
     bg.add(body);
 
     // Timber corner beams
@@ -559,58 +1033,101 @@ export function buildWorldVisuals(
       }
     }
 
-    // Gable pitched roof via extruded triangle prism with generous overhang
+    // Gable pitched roof with generous overhang, fascia edge trim, and timber ridge cap
     const rShape = new THREE.Shape();
-    const rw = b.width * 0.58;
+    const rw = b.width * 0.6;
     rShape.moveTo(-rw, 0);
     rShape.lineTo(0, b.roofHeight);
     rShape.lineTo(rw, 0);
     rShape.closePath();
     const roofGeo = track(
       new THREE.ExtrudeGeometry(rShape, {
-        depth: b.depth + 1.1,
-        bevelEnabled: false,
+        depth: b.depth + 1.3,
+        bevelEnabled: true,
+        bevelThickness: 0.08,
+        bevelSize: 0.06,
+        bevelSegments: 1,
       }),
     );
-    roofGeo.translate(0, 0, -(b.depth + 1.1) * 0.5);
+    roofGeo.translate(0, 0, -(b.depth + 1.3) * 0.5);
     const roof = new THREE.Mesh(roofGeo, roofMat);
     roof.position.y = b.height + 0.25;
-    roof.castShadow = true;
     bg.add(roof);
 
-    // Front wooden door & step
+    const ridgeCap = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.22, b.depth + 1.48)), darkWoodMat);
+    ridgeCap.position.y = b.height + b.roofHeight + 0.32;
+    bg.add(ridgeCap);
+
+    // Front wooden door with rounded cottage arch surround & stone step
     const door = new THREE.Mesh(track(new THREE.BoxGeometry(1.18, 2.15, 0.22)), darkWoodMat);
     door.position.set(0, 1.48, b.depth * 0.5 + 0.04);
     bg.add(door);
+    const doorArch = new THREE.Mesh(track(new THREE.TorusGeometry(0.62, 0.11, 6, 12, Math.PI)), stoneMat);
+    doorArch.position.set(0, 2.48, b.depth * 0.5 + 0.09);
+    bg.add(doorArch);
 
-    const step = new THREE.Mesh(track(new THREE.BoxGeometry(1.8, 0.42, 0.9)), darkStoneMat);
+    const step = new THREE.Mesh(track(new THREE.BoxGeometry(1.9, 0.42, 0.95)), darkStoneMat);
     step.position.set(0, 0.45, b.depth * 0.5 + 0.42);
     bg.add(step);
 
-    // Painted shuttered windows with warm evening glow on front and sides
-    const winGeo = track(new THREE.BoxGeometry(0.92, 1.05, 0.16));
-    const shutGeo = track(new THREE.BoxGeometry(0.32, 1.08, 0.18));
+    // Shuttered windows with wooden cross mullions & painted flower boxes!
+    const winGeo = track(new THREE.BoxGeometry(0.94, 1.08, 0.16));
+    const shutGeo = track(new THREE.BoxGeometry(0.32, 1.1, 0.18));
+    const mulVGeo = track(new THREE.BoxGeometry(0.06, 1.08, 0.2));
+    const mulHGeo = track(new THREE.BoxGeometry(0.96, 0.06, 0.2));
+    const boxGeo = track(new THREE.BoxGeometry(1.06, 0.24, 0.34));
+    const leafBoxMat = getSolidMat('box_leaf', 0x4b7740, 0.9, { snowCap: true });
+    const bloomBoxMat = getSolidMat('box_bloom', b.variant % 2 === 0 ? 0xd96846 : 0xe9b64c, 1.2, { snowCap: false });
+    const bloomDotGeo = track(new THREE.SphereGeometry(0.11, 6, 5));
+
     for (const sx of [-b.width * 0.28, b.width * 0.28]) {
       const w = new THREE.Mesh(winGeo, windowGlowMat);
       w.position.set(sx, 2.25, b.depth * 0.5 + 0.05);
       bg.add(w);
+      const mv = new THREE.Mesh(mulVGeo, darkWoodMat);
+      mv.position.set(sx, 2.25, b.depth * 0.5 + 0.07);
+      bg.add(mv);
+      const mh = new THREE.Mesh(mulHGeo, darkWoodMat);
+      mh.position.set(sx, 2.25, b.depth * 0.5 + 0.07);
+      bg.add(mh);
+
       for (const sh of [-0.62, 0.62]) {
         const s = new THREE.Mesh(shutGeo, shutterMat);
         s.position.set(sx + sh, 2.25, b.depth * 0.5 + 0.07);
         bg.add(s);
       }
-      // Back window
+
+      // Cozy window flower box
+      const fbox = new THREE.Mesh(boxGeo, woodMat);
+      fbox.position.set(sx, 1.62, b.depth * 0.5 + 0.2);
+      bg.add(fbox);
+      const fleaf = new THREE.Mesh(track(new THREE.BoxGeometry(0.96, 0.16, 0.26)), leafBoxMat);
+      fleaf.position.set(sx, 1.78, b.depth * 0.5 + 0.21);
+      bg.add(fleaf);
+      for (const fx of [-0.28, 0, 0.28]) {
+        const dot = new THREE.Mesh(bloomDotGeo, bloomBoxMat);
+        dot.position.set(sx + fx, 1.88, b.depth * 0.5 + 0.24);
+        bg.add(dot);
+      }
+
+      // Back window with mullion
       const wb = new THREE.Mesh(winGeo, windowGlowMat);
       wb.position.set(sx, 2.25, -b.depth * 0.5 - 0.05);
       bg.add(wb);
+      const mvb = new THREE.Mesh(mulVGeo, darkWoodMat);
+      mvb.position.set(sx, 2.25, -b.depth * 0.5 - 0.07);
+      bg.add(mvb);
     }
 
-    // Chimney + smoke plume origin
+    // Beveled chimney + crown cap + smoke plume origin
     if (b.hasChimney) {
       const chim = new THREE.Mesh(track(new THREE.BoxGeometry(0.95, 2.4, 0.95)), darkStoneMat);
       chim.position.set(b.width * 0.26, b.height + b.roofHeight * 0.72, -b.depth * 0.16);
       bg.add(chim);
-      const smokePos = new THREE.Vector3(b.width * 0.26, b.height + b.roofHeight * 0.72 + 1.35, -b.depth * 0.16);
+      const chimCap = new THREE.Mesh(track(new THREE.BoxGeometry(1.18, 0.24, 1.18)), stoneMat);
+      chimCap.position.set(b.width * 0.26, b.height + b.roofHeight * 0.72 + 1.24, -b.depth * 0.16);
+      bg.add(chimCap);
+      const smokePos = new THREE.Vector3(b.width * 0.26, b.height + b.roofHeight * 0.72 + 1.48, -b.depth * 0.16);
       smokePos.applyAxisAngle(new THREE.Vector3(0, 1, 0), b.yaw);
       smokePos.add(new THREE.Vector3(b.x, b.y, b.z));
       animated.smokeOrigins.push(smokePos);
@@ -655,7 +1172,7 @@ export function buildWorldVisuals(
       }
     }
 
-    group.add(bg);
+    staticGroup.add(bg);
   };
 
   world.buildings.forEach(buildBuilding);
@@ -668,18 +1185,27 @@ export function buildWorldVisuals(
     const wall = new THREE.Mesh(track(new THREE.BoxGeometry(t.length, t.height + 1.0, 0.9)), stoneMat);
     wall.position.y = (t.height - 1.0) * 0.5;
     tg.add(wall);
-    group.add(tg);
+    staticGroup.add(tg);
   });
 
-  // Scattered autumn haystacks near Ribbon Fields
-  const hayGeo = track(new THREE.CylinderGeometry(1.15, 1.65, 2.0, 10));
+  // Softly domed golden haystacks via LatheGeometry near Ribbon Fields
+  const hayGeo = track(
+    new THREE.LatheGeometry([
+      new THREE.Vector2(1.75, 0.0),
+      new THREE.Vector2(1.88, 0.55),
+      new THREE.Vector2(1.62, 1.3),
+      new THREE.Vector2(1.05, 1.9),
+      new THREE.Vector2(0.35, 2.28),
+      new THREE.Vector2(0.0, 2.38),
+    ], 14),
+  );
   const rfLm = world.landmarks.ribbon_fields;
   for (let i = 0; i < 4; i++) {
     const hx = rfLm.x - 24 + i * 16;
     const hz = rfLm.z + 24 + (i % 2) * 8;
     const hay = new THREE.Mesh(hayGeo, hayMat);
-    hay.position.set(hx, world.terrainHeightAt(hx, hz) + 0.9, hz);
-    group.add(hay);
+    hay.position.set(hx, world.terrainHeightAt(hx, hz) - 0.1, hz);
+    staticGroup.add(hay);
   }
 
   // 8. SEATS / BENCHES / FALLEN LOG
@@ -707,7 +1233,7 @@ export function buildWorldVisuals(
         sg.add(leg);
       }
     }
-    group.add(sg);
+    staticGroup.add(sg);
   };
   world.seats.forEach(buildSeat);
 
@@ -755,7 +1281,7 @@ export function buildWorldVisuals(
         fg.add(rail);
       }
     }
-    group.add(fg);
+    staticGroup.add(fg);
   });
 
   const buildSignpost = (sp: Signpost) => {
@@ -792,7 +1318,7 @@ export function buildWorldVisuals(
         sg.add(badge);
       }
     }
-    group.add(sg);
+    staticGroup.add(sg);
   };
   world.signposts.forEach(buildSignpost);
 
@@ -869,25 +1395,82 @@ export function buildWorldVisuals(
       }
     });
 
-    group.add(hg);
+    staticGroup.add(hg);
   }
 
-  // 11. INSTANCED TREE TRUNKS & ROCKS
+  // Merge all non-animated architectural, bridge, fence, signpost, seat, terrace, and hero-oak meshes by material
+  const skipAnimated = new Set<THREE.Object3D>([
+    ...animated.pennants,
+    ...animated.washCloths,
+  ]);
+  if (animated.windmillSails) skipAnimated.add(animated.windmillSails);
+  if (animated.fountainJet) skipAnimated.add(animated.fountainJet);
+  const batchedStatic = batchStaticMeshesByMaterial(staticGroup, skipAnimated, track);
+  group.add(batchedStatic);
+
+  // 11. INSTANCED SCULPTED BRANCHING TREE TRUNKS & ROCKS (zero naked straight cone sticks!)
   const otherTrees = world.trees.filter((t) => t.kind !== 'hero_oak');
   const darkTrees = otherTrees.filter((t) => t.kind !== 'birch');
   const birchTrees = otherTrees.filter((t) => t.kind === 'birch');
 
-  const trunkGeo = track(new THREE.CylinderGeometry(0.42, 1.0, 1.0, 7));
-  trunkGeo.translate(0, 0.5, 0);
+  const buildBranchingTrunkGeo = () => {
+    const parts: THREE.BufferGeometry[] = [];
+    // Flared buttress root + slightly curved tapered main trunk
+    const profile = [
+      new THREE.Vector2(1.42, 0.0),
+      new THREE.Vector2(1.06, 0.08),
+      new THREE.Vector2(0.84, 0.24),
+      new THREE.Vector2(0.72, 0.56),
+      new THREE.Vector2(0.52, 0.85),
+      new THREE.Vector2(0.28, 1.0),
+    ];
+    const main = new THREE.LatheGeometry(profile, 9);
+    parts.push(main.toNonIndexed());
+    main.dispose();
+
+    // 3 natural forked branches reaching up into the foliage crown
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.45;
+      const b = new THREE.CylinderGeometry(0.14, 0.34, 0.65, 6);
+      b.translate(0, 0.325, 0);
+      b.rotateZ(0.48 + (i % 2) * 0.14);
+      b.rotateY(a);
+      b.translate(Math.cos(a) * 0.12, 0.62 + (i % 2) * 0.08, Math.sin(a) * 0.12);
+      parts.push(b.toNonIndexed());
+      b.dispose();
+    }
+
+    const total = parts.reduce((sum, g) => sum + g.attributes.position.count, 0);
+    const pos = new Float32Array(total * 3);
+    const nrm = new Float32Array(total * 3);
+    const uv = new Float32Array(total * 2);
+    let po = 0;
+    let uo = 0;
+    for (const g of parts) {
+      pos.set(g.attributes.position.array as Float32Array, po);
+      nrm.set(g.attributes.normal.array as Float32Array, po);
+      uv.set(g.attributes.uv.array as Float32Array, uo);
+      po += g.attributes.position.array.length;
+      uo += g.attributes.uv.array.length;
+      g.dispose();
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    merged.computeBoundingSphere();
+    return merged;
+  };
+  const trunkGeo = track(buildBranchingTrunkGeo());
 
   const dummy = new THREE.Object3D();
   const buildTrunkInstances = (list: typeof otherTrees, mat: THREE.Material) => {
     if (list.length === 0) return;
-    const im = new THREE.InstancedMesh(trunkGeo, mat, list.length);
+    const im = track(new THREE.InstancedMesh(trunkGeo, mat, list.length));
     list.forEach((t, idx) => {
       dummy.position.set(t.x, t.y - 0.35, t.z);
       dummy.rotation.set(t.leanZ, t.yaw, -t.leanX);
-      const h = t.kind === 'spruce' ? t.height * 0.72 : t.height * 0.62;
+      const h = t.kind === 'spruce' ? t.height * 0.72 : t.height * 0.64;
       dummy.scale.set(t.trunkRadius, h, t.trunkRadius);
       dummy.updateMatrix();
       im.setMatrixAt(idx, dummy.matrix);
@@ -912,7 +1495,7 @@ export function buildWorldVisuals(
   );
   const shadowGeo = track(new THREE.PlaneGeometry(1, 1));
   shadowGeo.rotateX(-Math.PI / 2);
-  const shadowIm = new THREE.InstancedMesh(shadowGeo, shadowMat, world.trees.length);
+  const shadowIm = track(new THREE.InstancedMesh(shadowGeo, shadowMat, world.trees.length));
   world.trees.forEach((t, idx) => {
     dummy.position.set(t.x, t.y + 0.08, t.z);
     dummy.rotation.set(0, t.yaw, 0);
@@ -925,13 +1508,13 @@ export function buildWorldVisuals(
   shadowIm.computeBoundingSphere();
   group.add(shadowIm);
 
-  // Instanced rocks & river stones
-  const rockGeo = track(new THREE.DodecahedronGeometry(1.0, 1));
-  const rockIm = new THREE.InstancedMesh(rockGeo, stoneMat, world.rocks.length);
+  // Instanced moss-capped faceted alpine granite boulders & river stones!
+  const rockGeo = track(buildFacetedBoulderGeo(world.seed + 303));
+  const rockIm = track(new THREE.InstancedMesh(rockGeo, mossyRockMat, world.rocks.length));
   world.rocks.forEach((r, idx) => {
-    dummy.position.set(r.x, r.y + r.scaleY * 0.25, r.z);
-    dummy.rotation.set(0.15, r.yaw, 0.1);
-    dummy.scale.set(r.scaleX, r.scaleY, r.scaleZ);
+    dummy.position.set(r.x, r.y + r.scaleY * 0.16, r.z);
+    dummy.rotation.set(0.06, r.yaw, 0.05);
+    dummy.scale.set(r.scaleX * 1.18, r.scaleY * 0.92, r.scaleZ * 1.14);
     dummy.updateMatrix();
     rockIm.setMatrixAt(idx, dummy.matrix);
   });
@@ -942,7 +1525,7 @@ export function buildWorldVisuals(
   // 12. INSTANCED OIL-PAINT FOLIAGE DAB CANOPY (All trees including Hero Oak!)
   const fRng = createStream(1, world.seed, 'foliage_dabs');
   const foliageRecords: FoliageInstanceRecord[] = [];
-  const foliageMatrices: THREE.Matrix4[] = [];
+  const foliageMatrixData: number[] = [];
 
   const pushDab = (
     x: number,
@@ -959,7 +1542,7 @@ export function buildWorldVisuals(
     dummy.rotation.set(fRng.range(-0.55, 0.55), fRng.range(0, Math.PI * 2), fRng.range(-0.45, 0.45));
     dummy.scale.set(sx, sy, 1);
     dummy.updateMatrix();
-    foliageMatrices.push(dummy.matrix.clone());
+    pushMatrix(foliageMatrixData, dummy.matrix);
     foliageRecords.push({ kind, colorSlot, treeColorOffset, seasonOffset });
   };
 
@@ -968,65 +1551,140 @@ export function buildWorldVisuals(
     pushDab(d.x, d.y, d.z, d.scale * 1.15, d.scale * 0.85, 0, slot, 0.65, d.offset);
   });
 
+  // Tiered whorled alpine spruce/pine needle boughs (Pure Nature 2 iconic silhouettes!)
+  const pineBoughGeo = track(buildPineBoughGeo());
+  const pineBoughMat = track(createPineBoughMaterial(textures.pineBough, uniforms));
+  const pineBoughMatrixData: number[] = [];
+  const pineBoughMeta: Array<{ u: number; offset: number }> = [];
+
+  const pushPineBough = (
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    droop: number,
+    scale: number,
+    uHeight: number,
+    colorOffset: number,
+  ) => {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(droop, yaw, 0, 'YXZ');
+    dummy.scale.set(scale, scale * 1.05, scale);
+    dummy.updateMatrix();
+    pushMatrix(pineBoughMatrixData, dummy.matrix);
+    pineBoughMeta.push({ u: uHeight, offset: colorOffset });
+  };
+
   otherTrees.forEach((t) => {
     if (t.kind === 'spruce') {
-      // Tiered conical dark spruce masses holding thick snow in winter!
-      const layers = quality === 'low' ? 12 : 16;
-      for (let i = 0; i < layers; i++) {
-        const u = i / layers;
-        const y = t.y + t.height * (0.24 + u * 0.74);
-        const rad = t.crownRadius * (1 - u * 0.82);
-        const ang = i * 2.399 + t.yaw;
-        pushDab(
-          t.x + Math.cos(ang) * rad * 0.55,
-          y,
-          t.z + Math.sin(ang) * rad * 0.55,
-          (2.8 - u * 1.4) * t.scale,
-          (1.8 - u * 0.6) * t.scale,
-          1,
-          u > 0.55 ? 1 : 0,
-          t.colorOffset,
-          t.seasonOffset,
-        );
+      // Lush dense towering conifer whorls with full drooping evergreen needle boughs!
+      const whorls = quality === 'low' ? 9 : quality === 'high' ? 12 : 10;
+      for (let w = 0; w < whorls; w++) {
+        const u = w / (whorls - 1); // 0 bottom -> 1 crown apex
+        const y = t.y + t.height * (0.17 + u * 0.77);
+        const branchCount = w === whorls - 1 ? 4 : w > whorls - 3 ? 5 : 6;
+        const whorlScale = (2.15 - u * 1.48) * Math.max(0.8, t.scale);
+        const droop = 0.08 + (1 - u) * 0.30;
+        const baseYaw = w * 0.92 + t.yaw;
+        for (let b = 0; b < branchCount; b++) {
+          const ang = baseYaw + (b / branchCount) * Math.PI * 2 + fRng.range(-0.14, 0.14);
+          pushPineBough(
+            t.x + Math.cos(ang) * 0.14 * t.scale,
+            y + fRng.range(-0.2, 0.2),
+            t.z + Math.sin(ang) * 0.14 * t.scale,
+            ang,
+            droop,
+            whorlScale * fRng.range(0.92, 1.15),
+            u,
+            t.colorOffset,
+          );
+        }
       }
     } else if (t.kind === 'orchard') {
-      const dabs = 9;
+      const dabs = quality === 'low' ? 14 : 20;
       for (let i = 0; i < dabs; i++) {
         const th = fRng.range(0, Math.PI * 2);
-        const r = fRng.range(0.2, t.crownRadius * 0.78);
-        const y = t.y + t.height * 0.68 + fRng.range(-0.6, 1.4);
+        const ph = fRng.range(-0.35, 0.85);
+        const r = fRng.range(0.15, t.crownRadius * 0.82);
+        const y = t.y + t.height * 0.66 + Math.sin(ph) * t.crownRadius * 0.45;
         pushDab(
           t.x + Math.cos(th) * r,
           y,
           t.z + Math.sin(th) * r,
-          fRng.range(1.6, 2.5) * t.scale,
-          fRng.range(1.2, 1.8) * t.scale,
+          fRng.range(2.2, 3.2) * t.scale,
+          fRng.range(1.7, 2.5) * t.scale,
           2,
-          i > 5 ? 3 : i % 2 === 0 ? 1 : 0,
+          i > dabs * 0.62 ? 3 : ph > 0.25 ? 1 : 0,
           t.colorOffset,
           t.seasonOffset,
         );
       }
     } else {
-      const dabs = quality === 'low' ? 11 : 15;
+      // Full layered Ghibli-style volumetric canopy with deep shaded core & sunlit upper rim!
+      const dabs = quality === 'low' ? 20 : quality === 'high' ? 34 : 28;
       for (let i = 0; i < dabs; i++) {
         const th = fRng.range(0, Math.PI * 2);
-        const ph = fRng.range(-0.45, 0.92);
-        const r = fRng.range(0.3, t.crownRadius * 0.92);
+        const ph = fRng.range(-0.48, 0.92);
+        const r = fRng.range(0.12, t.crownRadius * 0.92);
+        const slot: 0 | 1 | 2 = ph > 0.42 ? 2 : ph > -0.05 ? 1 : 0;
         pushDab(
-          t.x + Math.cos(th) * Math.cos(ph) * r + t.leanX * t.height * 0.45,
-          t.y + t.height * 0.65 + Math.sin(ph) * t.crownRadius * 0.65,
-          t.z + Math.sin(th) * Math.cos(ph) * r + t.leanZ * t.height * 0.45,
-          fRng.range(2.2, 3.6) * t.scale,
-          fRng.range(1.6, 2.5) * t.scale,
+          t.x + Math.cos(th) * Math.cos(ph) * r + t.leanX * t.height * 0.42,
+          t.y + t.height * 0.66 + Math.sin(ph) * t.crownRadius * 0.68,
+          t.z + Math.sin(th) * Math.cos(ph) * r + t.leanZ * t.height * 0.42,
+          fRng.range(2.8, 4.4) * t.scale,
+          fRng.range(2.2, 3.4) * t.scale,
           0,
-          ph > 0.35 ? 2 : t.colorOffset > 0.5 ? 1 : 0,
+          slot,
           t.colorOffset,
           t.seasonOffset,
         );
       }
     }
   });
+
+  // Distant alpine foothill pine treeline marching up the lower mountain skirts!
+  const treeRingCount = quality === 'low' ? 90 : quality === 'high' ? 160 : 125;
+  const ringPineTrunkData: number[] = [];
+  for (let i = 0; i < treeRingCount; i++) {
+    const ang = (i / treeRingCount) * Math.PI * 2 + fRng.range(-0.04, 0.04);
+    const rad = fRng.range(195, 295);
+    const tx = Math.cos(ang) * rad;
+    const tz = Math.sin(ang) * rad;
+    if (world.riverInfoAt(tx, tz).distToEdge < 14) continue;
+    const ty = world.terrainHeightAt(tx, tz);
+    const th = fRng.range(13, 24);
+    dummy.position.set(tx, ty - 0.5, tz);
+    dummy.rotation.set(0, fRng.range(0, 6.28), 0);
+    dummy.scale.set(0.75, th * 0.72, 0.75);
+    dummy.updateMatrix();
+    pushMatrix(ringPineTrunkData, dummy.matrix);
+
+    const whorls = 4;
+    for (let w = 0; w < whorls; w++) {
+      const u = w / (whorls - 1);
+      const y = ty + th * (0.24 + u * 0.68);
+      const wScale = (2.6 - u * 1.55) * (th / 16);
+      for (let b = 0; b < 3; b++) {
+        pushPineBough(tx, y, tz, w * 1.1 + b * 2.094, 0.14 + (1 - u) * 0.25, wScale, u, fRng.next());
+      }
+    }
+  }
+  const ringPineTrunkCount = ringPineTrunkData.length / 16;
+  if (ringPineTrunkCount > 0) {
+    const ringTrunkIm = track(new THREE.InstancedMesh(trunkGeo, barkMat, ringPineTrunkCount));
+    writeMatrices(ringTrunkIm, ringPineTrunkData);
+    ringTrunkIm.computeBoundingSphere();
+    group.add(ringTrunkIm);
+  }
+
+  let pineBoughIm: THREE.InstancedMesh | null = null;
+  const pineBoughCount = pineBoughMatrixData.length / 16;
+  if (pineBoughCount > 0) {
+    pineBoughIm = track(new THREE.InstancedMesh(pineBoughGeo, pineBoughMat, pineBoughCount));
+    writeMatrices(pineBoughIm, pineBoughMatrixData);
+    pineBoughIm.computeBoundingSphere();
+    group.add(pineBoughIm);
+  }
 
   const foliageGeo = track(new THREE.PlaneGeometry(1, 1));
   const seasonOffsetArr = new Float32Array(foliageRecords.length);
@@ -1038,16 +1696,21 @@ export function buildWorldVisuals(
   foliageGeo.setAttribute('aSeasonOffset', new THREE.InstancedBufferAttribute(seasonOffsetArr, 1));
   foliageGeo.setAttribute('aKind', new THREE.InstancedBufferAttribute(kindArr, 1));
 
-  const foliageMat = track(createFoliageStrokeMaterial(textures.atlas, uniforms, 2, 0));
-  const foliageIm = new THREE.InstancedMesh(foliageGeo, foliageMat, foliageRecords.length);
-  foliageMatrices.forEach((m, i) => foliageIm.setMatrixAt(i, m));
-  foliageIm.instanceMatrix.needsUpdate = true;
+  // CRITICAL: drawLeafDab is canvas top-right -> WebGL UV cell (2, 1) with flipY=true!
+  const foliageMat = track(createFoliageStrokeMaterial(textures.atlas, uniforms, 2, 1));
+  const foliageCount = foliageMatrixData.length / 16;
+  const foliageIm = track(new THREE.InstancedMesh(foliageGeo, foliageMat, Math.max(1, foliageCount)));
+  if (foliageCount > 0) {
+    writeMatrices(foliageIm, foliageMatrixData);
+  } else {
+    foliageIm.count = 0;
+  }
   foliageIm.computeBoundingSphere();
   group.add(foliageIm);
 
-  // 13. INSTANCED GRASS BLADE STROKES & SEASONAL CROP / REED BANDS
+  // 13. LUSH 3D CROSSED GRASS TUFTS, REEDS, CROPS & MEADOW WILDFLOWERS
   const gRng = createStream(1, world.seed, 'grass_strokes');
-  const targetGrass = quality === 'low' ? 3200 : quality === 'high' ? 6800 : 4800;
+  const targetGrass = quality === 'low' ? 18500 : quality === 'high' ? 44000 : 32000;
   interface GrassRec {
     isCrop: boolean;
     cropSlot: 0 | 1 | 2;
@@ -1055,13 +1718,14 @@ export function buildWorldVisuals(
     tint: number;
   }
   const grassRecs: GrassRec[] = [];
-  const grassMatrices: THREE.Matrix4[] = [];
+  const grassMatrixData: number[] = [];
+  const grassGeo = track(buildCrossedGrassTuft());
 
-  const grassGeo = track(new THREE.PlaneGeometry(0.9, 0.92));
-  grassGeo.translate(0, 0.44, 0);
+  const flowerMatrixData: number[] = [];
+  const flowerColors: number[] = [];
+  const flowerPalette = [0xf2cf5c, 0xdf7150, 0x6b93cf, 0xf6efe1, 0xe8a44d];
 
-  // Dense foreground tufts around Lantern Oak, Stonebow approaches, and Mill Green!
-  const addGrassAround = (cx: number, cz: number, rad: number, count: number, isReed = false) => {
+  const addGrassAround = (cx: number, cz: number, rad: number, count: number, isReed = false, flowers = 0.08) => {
     for (let i = 0; i < count; i++) {
       const a = gRng.range(0, Math.PI * 2);
       const r = Math.sqrt(gRng.next()) * rad;
@@ -1070,39 +1734,79 @@ export function buildWorldVisuals(
       if (world.roadInfoAt(x, z).factor > 0.25) continue;
       if (!isReed && world.riverInfoAt(x, z).distToEdge < 0.8) continue;
       const y = world.terrainHeightAt(x, z);
-      const s = isReed ? gRng.range(1.1, 1.8) : gRng.range(0.55, 1.25);
-      dummy.position.set(x, y - 0.06, z);
+      const s = isReed ? gRng.range(1.15, 1.95) : gRng.range(0.76, 1.65);
+      const sy = isReed ? s * 1.48 : s * gRng.range(0.56, 0.98);
+      dummy.position.set(x, y - 0.08, z);
       dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.14, 0.14));
-      dummy.scale.set(s, s * (isReed ? 1.5 : 1.0), s);
+      dummy.scale.set(s, sy, s);
       dummy.updateMatrix();
-      grassMatrices.push(dummy.matrix.clone());
+      pushMatrix(grassMatrixData, dummy.matrix);
       grassRecs.push({ isCrop: false, cropSlot: 0, isReed, tint: gRng.next() });
+
+      if (!isReed && gRng.next() < flowers) {
+        dummy.position.set(x + gRng.range(-0.28, 0.28), y + sy * 0.56, z + gRng.range(-0.28, 0.28));
+        dummy.rotation.set(gRng.range(-0.35, 0.35), gRng.range(0, Math.PI * 2), gRng.range(-0.35, 0.35));
+        const fs = gRng.range(0.22, 0.38);
+        dummy.scale.set(fs, fs, fs);
+        dummy.updateMatrix();
+        pushMatrix(flowerMatrixData, dummy.matrix);
+        flowerColors.push(flowerPalette[Math.floor(gRng.next() * flowerPalette.length)]);
+      }
     }
   };
 
-  addGrassAround(world.spawn.x, world.spawn.z, 34, 480);
-  addGrassAround(world.bridges[0].x, world.bridges[0].z, 40, 420);
-  addGrassAround(world.landmarks.mill_green.x, world.landmarks.mill_green.z, 48, 420);
-  addGrassAround(world.landmarks.copper_wood.x, world.landmarks.copper_wood.z, 48, 360);
+  // Extra-lush meadows framing spawn, BOTH bridge approaches, Mill Green, Reedwater, Copper Wood & ridges
+  addGrassAround(world.spawn.x, world.spawn.z, 54, 3400, false, 0.09);
+  addGrassAround(world.bridges[0].x, world.bridges[0].z, 62, 2600, false, 0.08);
+  if (world.bridges[1]) {
+    addGrassAround(world.bridges[1].x, world.bridges[1].z, 64, 2800, false, 0.09);
+  }
+  addGrassAround(world.landmarks.mill_green.x, world.landmarks.mill_green.z, 68, 2600, false, 0.08);
+  addGrassAround(world.landmarks.copper_wood.x, world.landmarks.copper_wood.z, 64, 2100, false, 0.06);
+  addGrassAround(world.landmarks.lantern_oak.x, world.landmarks.lantern_oak.z, 56, 1800, false, 0.07);
+  addGrassAround(world.landmarks.ribbon_fields.x, world.landmarks.ribbon_fields.z, 64, 1800, false, 0.08);
+  addGrassAround(world.landmarks.northlight_ridge.x, world.landmarks.northlight_ridge.z, 62, 1600, false, 0.05);
+  addGrassAround(world.pond.x, world.pond.z, 52, 1800, false, 0.08);
+
+  // Lush riverbank tufts lining both banks of the river
+  for (let i = 0; i < world.river.length; i++) {
+    const rs = world.river[i];
+    const px = -rs.dirZ;
+    const pz = rs.dirX;
+    for (const side of [-1, 1]) {
+      const dist = rs.halfWidth + gRng.range(0.5, 5.2);
+      const x = rs.x + px * side * dist;
+      const z = rs.z + pz * side * dist;
+      if (world.roadInfoAt(x, z).factor > 0.3) continue;
+      const y = world.terrainHeightAt(x, z);
+      const s = gRng.range(0.9, 1.65);
+      dummy.position.set(x, y - 0.08, z);
+      dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.1, 0.1));
+      dummy.scale.set(s, s * gRng.range(1.05, 1.48), s);
+      dummy.updateMatrix();
+      pushMatrix(grassMatrixData, dummy.matrix);
+      grassRecs.push({ isCrop: false, cropSlot: 0, isReed: true, tint: gRng.next() });
+    }
+  }
 
   // Cattail / reed rim around Reedwater pond!
-  for (let i = 0; i < 190; i++) {
-    const a = (i / 190) * Math.PI * 2 + gRng.range(-0.08, 0.08);
-    const rx = world.pond.x + Math.cos(a) * (world.pond.radiusX + gRng.range(-1.2, 2.5));
-    const rz = world.pond.z + Math.sin(a) * (world.pond.radiusZ + gRng.range(-1.2, 2.5));
+  for (let i = 0; i < 240; i++) {
+    const a = (i / 240) * Math.PI * 2 + gRng.range(-0.08, 0.08);
+    const rx = world.pond.x + Math.cos(a) * (world.pond.radiusX + gRng.range(-1.2, 2.8));
+    const rz = world.pond.z + Math.sin(a) * (world.pond.radiusZ + gRng.range(-1.2, 2.8));
     const ry = world.terrainHeightAt(rx, rz);
     dummy.position.set(rx, Math.max(ry, world.pond.waterY - 0.3), rz);
     dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.1, 0.1));
-    dummy.scale.set(1.1, gRng.range(1.6, 2.5), 1.1);
+    dummy.scale.set(1.2, gRng.range(1.65, 2.65), 1.2);
     dummy.updateMatrix();
-    grassMatrices.push(dummy.matrix.clone());
+    pushMatrix(grassMatrixData, dummy.matrix);
     grassRecs.push({ isCrop: false, cropSlot: 0, isReed: true, tint: gRng.next() });
   }
 
   // Ribbon Fields bright crop bands!
   world.terraces.forEach((t, tIdx) => {
     const slot = (tIdx % 3) as 0 | 1 | 2;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 160; i++) {
       const localX = gRng.range(-t.length * 0.45, t.length * 0.45);
       const localZ = gRng.range(1.4, 7.2);
       const cosY = Math.cos(t.yaw);
@@ -1110,39 +1814,173 @@ export function buildWorldVisuals(
       const wx = t.x + localX * cosY + localZ * sinY;
       const wz = t.z - localX * sinY + localZ * cosY;
       if (world.roadInfoAt(wx, wz).factor > 0.35) continue;
-      dummy.position.set(wx, world.terrainHeightAt(wx, wz) - 0.05, wz);
+      dummy.position.set(wx, world.terrainHeightAt(wx, wz) - 0.06, wz);
       dummy.rotation.set(0, gRng.range(0, Math.PI * 2), 0);
-      dummy.scale.set(1.1, gRng.range(0.85, 1.35), 1.1);
+      dummy.scale.set(1.15, gRng.range(0.88, 1.38), 1.15);
       dummy.updateMatrix();
-      grassMatrices.push(dummy.matrix.clone());
+      pushMatrix(grassMatrixData, dummy.matrix);
       grassRecs.push({ isCrop: true, cropSlot: slot, isReed: false, tint: gRng.next() });
     }
   });
 
-  // Scatter remaining valley meadow strokes
-  while (grassMatrices.length < targetGrass) {
+  // Scatter remaining lush valley meadow strokes across the whole basin & hills
+  let scatterAttempts = 0;
+  const maxScatterAttempts = targetGrass * 4;
+  while (grassRecs.length < targetGrass && scatterAttempts < maxScatterAttempts) {
+    scatterAttempts++;
     const x = gRng.range(-235, 245);
-    const z = gRng.range(-235, 210);
+    const z = gRng.range(-235, 215);
     if (world.roadInfoAt(x, z).factor > 0.25) continue;
-    if (world.riverInfoAt(x, z).distToEdge < 1.2) continue;
-    const s = gRng.range(0.7, 1.35);
-    dummy.position.set(x, world.terrainHeightAt(x, z) - 0.06, z);
-    dummy.rotation.set(0, gRng.range(0, Math.PI * 2), 0);
-    dummy.scale.set(s, s, s);
+    if (world.riverInfoAt(x, z).distToEdge < 0.85) continue;
+    const s = gRng.range(0.85, 1.72);
+    const sy = s * gRng.range(0.58, 1.02);
+    const y = world.terrainHeightAt(x, z);
+    dummy.position.set(x, y - 0.08, z);
+    dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.12, 0.12));
+    dummy.scale.set(s, sy, s);
     dummy.updateMatrix();
-    grassMatrices.push(dummy.matrix.clone());
+    pushMatrix(grassMatrixData, dummy.matrix);
     grassRecs.push({ isCrop: false, cropSlot: 0, isReed: false, tint: gRng.next() });
+
+    if (gRng.next() < 0.04) {
+      dummy.position.set(x, y + sy * 0.56, z);
+      dummy.rotation.set(gRng.range(-0.35, 0.35), gRng.range(0, Math.PI * 2), gRng.range(-0.35, 0.35));
+      const fs = gRng.range(0.22, 0.38);
+      dummy.scale.set(fs, fs, fs);
+      dummy.updateMatrix();
+      pushMatrix(flowerMatrixData, dummy.matrix);
+      flowerColors.push(flowerPalette[Math.floor(gRng.next() * flowerPalette.length)]);
+    }
   }
 
   const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms));
-  const grassIm = new THREE.InstancedMesh(grassGeo, grassMat, grassMatrices.length);
-  grassMatrices.forEach((m, i) => grassIm.setMatrixAt(i, m));
-  grassIm.instanceMatrix.needsUpdate = true;
+  const grassMaxCount = grassRecs.length;
+  const grassIm = track(new THREE.InstancedMesh(grassGeo, grassMat, grassMaxCount));
+  writeMatrices(grassIm, grassMatrixData);
   grassIm.computeBoundingSphere();
   group.add(grassIm);
 
+  let flowerIm: THREE.InstancedMesh | null = null;
+  const flowerMaxCount = flowerColors.length;
+  if (flowerMaxCount > 0) {
+    const flowerGeo = track(new THREE.PlaneGeometry(1, 1));
+    const flowerMat = track(createWildflowerMaterial(textures.softParticle, uniforms));
+    flowerIm = track(new THREE.InstancedMesh(flowerGeo, flowerMat, flowerMaxCount));
+    writeMatrices(flowerIm, flowerMatrixData);
+    const fc = new THREE.Color();
+    for (let i = 0; i < flowerMaxCount; i++) {
+      fc.setHex(flowerColors[i]);
+      flowerIm.setColorAt(i, fc);
+    }
+    if (flowerIm.instanceColor) flowerIm.instanceColor.needsUpdate = true;
+    flowerIm.computeBoundingSphere();
+    group.add(flowerIm);
+  }
+
+  // 14. TALL ALPINE LUPINE FLOWER SPIKES & ARCHED FOREST FERNS (Pure Nature 2 ground detail!)
+  const lupineMatrixData: number[] = [];
+  const lupineColors: number[] = [];
+  const lupinePalette = [0xf29bc8, 0xc996eb, 0x9b7be6, 0x7b92e8, 0xe8b0dc, 0xf2eae6];
+  const lupineRng = createStream(1, world.seed, 'alpine_lupines');
+  const addLupineDrift = (cx: number, cz: number, rad: number, clusters: number) => {
+    for (let c = 0; c < clusters; c++) {
+      const ca = lupineRng.range(0, Math.PI * 2);
+      const cr = Math.sqrt(lupineRng.next()) * rad;
+      const dx = cx + Math.cos(ca) * cr;
+      const dz = cz + Math.sin(ca) * cr;
+      if (world.roadInfoAt(dx, dz).factor > 0.25 || world.riverInfoAt(dx, dz).distToEdge < 0.7) continue;
+      const driftCol = lupinePalette[Math.floor(lupineRng.next() * lupinePalette.length)];
+      const stalks = 3 + Math.floor(lupineRng.next() * 4);
+      for (let s = 0; s < stalks; s++) {
+        const lx = dx + lupineRng.range(-1.4, 1.4);
+        const lz = dz + lupineRng.range(-1.4, 1.4);
+        if (world.roadInfoAt(lx, lz).factor > 0.25 || world.riverInfoAt(lx, lz).distToEdge < 0.6) continue;
+        const ly = world.terrainHeightAt(lx, lz);
+        const sc = lupineRng.range(0.75, 1.45);
+        dummy.position.set(lx, ly - 0.08, lz);
+        dummy.rotation.set(lupineRng.range(-0.1, 0.1), lupineRng.range(0, 6.28), lupineRng.range(-0.1, 0.1));
+        dummy.scale.set(sc, sc * lupineRng.range(0.88, 1.25), sc);
+        dummy.updateMatrix();
+        pushMatrix(lupineMatrixData, dummy.matrix);
+        lupineColors.push(driftCol);
+      }
+    }
+  };
+  addLupineDrift(world.spawn.x, world.spawn.z, 46, 36);
+  addLupineDrift(world.bridges[0].x, world.bridges[0].z, 48, 38);
+  if (world.bridges[1]) addLupineDrift(world.bridges[1].x, world.bridges[1].z, 48, 40);
+  addLupineDrift(world.pond.x, world.pond.z, 42, 42);
+  addLupineDrift(world.landmarks.mill_green.x, world.landmarks.mill_green.z, 54, 30);
+  addLupineDrift(world.landmarks.ribbon_fields.x, world.landmarks.ribbon_fields.z, 54, 32);
+
+  let lupineIm: THREE.InstancedMesh | null = null;
+  const lupineMaxCount = lupineColors.length;
+  if (lupineMaxCount > 0) {
+    const lupineGeo = track(buildLupineSpikeGeo());
+    const lupineMat = track(createLupineMaterial(textures.lupineSpike, uniforms));
+    lupineIm = track(new THREE.InstancedMesh(lupineGeo, lupineMat, lupineMaxCount));
+    writeMatrices(lupineIm, lupineMatrixData);
+    const lc = new THREE.Color();
+    for (let i = 0; i < lupineMaxCount; i++) {
+      lc.setHex(lupineColors[i]);
+      lupineIm.setColorAt(i, lc);
+    }
+    if (lupineIm.instanceColor) lupineIm.instanceColor.needsUpdate = true;
+    lupineIm.computeBoundingSphere();
+    group.add(lupineIm);
+  }
+
+  // Arched alpine ferns nestled beneath pine groves, boulders & riverbanks
+  const fernMatrixData: number[] = [];
+  const fernRecs: number[] = [];
+  const fernRng = createStream(1, world.seed, 'alpine_ferns');
+  otherTrees.forEach((t, idx) => {
+    if (t.kind !== 'spruce' && idx % 3 !== 0) return;
+    const count = t.kind === 'spruce' ? 3 : 2;
+    for (let k = 0; k < count; k++) {
+      const fa = fernRng.range(0, 6.28);
+      const fr = fernRng.range(1.2, 4.4);
+      const fx = t.x + Math.cos(fa) * fr;
+      const fz = t.z + Math.sin(fa) * fr;
+      if (world.roadInfoAt(fx, fz).factor > 0.25 || world.riverInfoAt(fx, fz).distToEdge < 0.7) continue;
+      const sc = fernRng.range(0.75, 1.38);
+      dummy.position.set(fx, world.terrainHeightAt(fx, fz) - 0.06, fz);
+      dummy.rotation.set(0, fernRng.range(0, 6.28), 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      pushMatrix(fernMatrixData, dummy.matrix);
+      fernRecs.push(fernRng.next());
+    }
+  });
+  world.rocks.forEach((r, idx) => {
+    if (idx % 2 !== 0) return;
+    const fa = fernRng.range(0, 6.28);
+    const fx = r.x + Math.cos(fa) * (Math.max(r.scaleX, r.scaleZ) + 0.55);
+    const fz = r.z + Math.sin(fa) * (Math.max(r.scaleX, r.scaleZ) + 0.55);
+    if (world.roadInfoAt(fx, fz).factor > 0.25 || world.riverInfoAt(fx, fz).distToEdge < 0.6) return;
+    const sc = fernRng.range(0.78, 1.25);
+    dummy.position.set(fx, world.terrainHeightAt(fx, fz) - 0.06, fz);
+    dummy.rotation.set(0, fernRng.range(0, 6.28), 0);
+    dummy.scale.set(sc, sc, sc);
+    dummy.updateMatrix();
+    pushMatrix(fernMatrixData, dummy.matrix);
+    fernRecs.push(fernRng.next());
+  });
+
+  let fernIm: THREE.InstancedMesh | null = null;
+  const fernMaxCount = fernRecs.length;
+  if (fernMaxCount > 0) {
+    const fernGeo = track(buildFernClumpGeo());
+    const fernMat = track(createFernMaterial(textures.fernFrond, uniforms));
+    fernIm = track(new THREE.InstancedMesh(fernGeo, fernMat, fernMaxCount));
+    writeMatrices(fernIm, fernMatrixData);
+    fernIm.computeBoundingSphere();
+    group.add(fernIm);
+  }
+
   // Reusable color updater so switching seasons NEVER recreates geometry!
   const tempColor = new THREE.Color();
+  const reedDryColor = new THREE.Color('#7a6a44');
   const updateSeasonColors = (season: Season) => {
     const pal = SEASON_PALETTES[season];
     uniforms.uGrassDark.value.copy(pal.grassDark);
@@ -1161,10 +1999,13 @@ export function buildWorldVisuals(
       } else if (rec.kind === 2) {
         tempColor.copy(rec.colorSlot === 3 ? pal.blossom : pal.leafA).lerp(pal.leafB, rec.treeColorOffset * 0.6);
       } else {
+        // Sculpted crown shading: cool deep interior (slot 0), midtone (slot 1), warm sunlit crown rim (slot 2)
         if (rec.colorSlot === 2) {
-          tempColor.copy(pal.leafC);
+          tempColor.copy(pal.leafC).multiplyScalar(1.06);
+        } else if (rec.colorSlot === 1) {
+          tempColor.copy(pal.leafA).lerp(pal.leafB, 0.72 + rec.treeColorOffset * 0.25);
         } else {
-          tempColor.copy(pal.leafA).lerp(pal.leafB, rec.colorSlot === 1 ? 0.78 : rec.treeColorOffset * 0.65);
+          tempColor.copy(pal.leafA).multiplyScalar(0.76);
         }
       }
       // Subtle per-stroke hue variation
@@ -1173,11 +2014,29 @@ export function buildWorldVisuals(
     });
     if (foliageIm.instanceColor) foliageIm.instanceColor.needsUpdate = true;
 
+    if (pineBoughIm) {
+      pineBoughMeta.forEach((meta, i) => {
+        tempColor.copy(pal.spruceDark).lerp(pal.spruceLight, meta.u * 0.78 + meta.offset * 0.22);
+        tempColor.offsetHSL((meta.offset - 0.5) * 0.03, 0, (meta.u - 0.5) * 0.08);
+        pineBoughIm!.setColorAt(i, tempColor);
+      });
+      if (pineBoughIm.instanceColor) pineBoughIm.instanceColor.needsUpdate = true;
+    }
+
+    if (fernIm) {
+      fernRecs.forEach((t, i) => {
+        tempColor.copy(pal.spruceLight).lerp(pal.grassLight, 0.35 + t * 0.4);
+        fernIm!.setColorAt(i, tempColor);
+      });
+      if (fernIm.instanceColor) fernIm.instanceColor.needsUpdate = true;
+    }
+
+    const reedDryBlend = season === 'autumn' || season === 'winter' ? 0.65 : 0.2;
     grassRecs.forEach((rec, i) => {
       if (rec.isCrop) {
         tempColor.copy(rec.cropSlot === 0 ? pal.cropColorA : rec.cropSlot === 1 ? pal.cropColorB : pal.cropColorC);
       } else if (rec.isReed) {
-        tempColor.copy(pal.grassDark).lerp(new THREE.Color('#7a6a44'), season === 'autumn' || season === 'winter' ? 0.65 : 0.2);
+        tempColor.copy(pal.grassDark).lerp(reedDryColor, reedDryBlend);
       } else {
         tempColor.copy(pal.grassMid).lerp(pal.grassLight, rec.tint * 0.75);
       }
@@ -1186,11 +2045,16 @@ export function buildWorldVisuals(
     if (grassIm.instanceColor) grassIm.instanceColor.needsUpdate = true;
   };
 
-  updateSeasonColors('autumn');
+  updateSeasonColors(initialSeason);
 
+  const ratioForQuality = (q: QualityPreset) => (q === 'low' ? 0.65 : q === 'high' ? 1.0 : 0.85);
+  const builtRatio = ratioForQuality(quality);
   const updateQuality = (q: QualityPreset) => {
-    const ratio = q === 'low' ? 0.65 : q === 'high' ? 1.0 : 0.85;
-    grassIm.count = Math.floor(grassMatrices.length * ratio);
+    const scale = Math.min(1, ratioForQuality(q) / builtRatio);
+    grassIm.count = Math.max(0, Math.round(grassMaxCount * scale));
+    if (flowerIm) flowerIm.count = Math.max(0, Math.round(flowerMaxCount * scale));
+    if (lupineIm) lupineIm.count = Math.max(0, Math.round(lupineMaxCount * scale));
+    if (fernIm) fernIm.count = Math.max(0, Math.round(fernMaxCount * scale));
   };
   updateQuality(quality);
 

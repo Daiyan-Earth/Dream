@@ -80,6 +80,32 @@ function sampleSpline(ctrl: Vec2[], spacing: number): Vec2[] {
   return out;
 }
 
+interface PolyBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+function computePolyBounds(pts: readonly { x: number; z: number }[], pad = 0): PolyBounds {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  return { minX: minX - pad, maxX: maxX + pad, minZ: minZ - pad, maxZ: maxZ + pad };
+}
+
+function inBounds(x: number, z: number, b: PolyBounds): boolean {
+  return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+}
+
 function nearestOnPolyline(
   x: number,
   z: number,
@@ -270,6 +296,9 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     };
   });
 
+  const riverBounds = computePolyBounds(river, 24);
+  const outletBounds = computePolyBounds(outlet, 18);
+
   // Natural flatten pads collected before finalizing terrain sampler.
   const flattenPads: FlattenPad[] = [];
 
@@ -333,14 +362,16 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       }
     }
 
-    // Carve main river bed.
-    const rn = nearestOnPolyline(x, z, river);
-    const rs = river[rn.segIndex];
-    const bankEnd = rs.halfWidth + 11.5;
-    if (rn.dist < bankEnd) {
-      const carve = 1 - smoothstep(rs.halfWidth - 1.5, bankEnd, rn.dist);
-      const bed = rs.waterY - (rn.dist < rs.halfWidth ? 1.85 : 0.45);
-      h = h * (1 - carve) + bed * carve;
+    // Carve main river bed (AABB-guarded).
+    if (inBounds(x, z, riverBounds)) {
+      const rn = nearestOnPolyline(x, z, river);
+      const rs = river[rn.segIndex];
+      const bankEnd = rs.halfWidth + 7.2;
+      if (rn.dist < bankEnd) {
+        const carve = 1 - smoothstep(rs.halfWidth - 1.2, bankEnd, rn.dist);
+        const bed = rs.waterY - (rn.dist < rs.halfWidth ? 1.85 : 0.45);
+        h = h * (1 - carve) + bed * carve;
+      }
     }
 
     // Carve pond bowl.
@@ -351,14 +382,16 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       h = h * (1 - pCarve) + pBed * pCarve;
     }
 
-    // Carve western outlet channel.
-    const on = nearestOnPolyline(x, z, outlet);
-    const os = outlet[on.segIndex];
-    const oBankEnd = os.halfWidth + 8.5;
-    if (on.dist < oBankEnd) {
-      const oCarve = 1 - smoothstep(os.halfWidth - 0.8, oBankEnd, on.dist);
-      const oBed = os.waterY - (on.dist < os.halfWidth ? 1.55 : 0.2);
-      h = h * (1 - oCarve) + oBed * oCarve;
+    // Carve western outlet channel (AABB-guarded).
+    if (inBounds(x, z, outletBounds)) {
+      const on = nearestOnPolyline(x, z, outlet);
+      const os = outlet[on.segIndex];
+      const oBankEnd = os.halfWidth + 8.5;
+      if (on.dist < oBankEnd) {
+        const oCarve = 1 - smoothstep(os.halfWidth - 0.8, oBankEnd, on.dist);
+        const oBed = os.waterY - (on.dist < os.halfWidth ? 1.55 : 0.2);
+        h = h * (1 - oCarve) + oBed * oCarve;
+      }
     }
 
     return h;
@@ -624,24 +657,26 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     },
   ];
 
-  // Raw road polylines for blending road beds softly into the terrain.
-  const rawRoadLines = roadDefs.map((rd) => ({
-    ...rd,
-    pts: sampleSpline(rd.ctrl, 3.2),
-  }));
+  // Raw road polylines with AABB bounds for blazingly fast lookups.
+  const rawRoadLines = roadDefs.map((rd) => {
+    const pts = sampleSpline(rd.ctrl, 3.2);
+    return {
+      ...rd,
+      pts,
+      bounds: computePolyBounds(pts, rd.width + 2.5),
+    };
+  });
 
-  // Terrain height including gentle road shoulder leveling (never flattening river directly under bridge arch!).
-  const terrainHeightAt = (x: number, z: number): number => {
+  // Analytic terrain height (used to bake the O(1) bilinear height grid once).
+  const analyticTerrainHeightAt = (x: number, z: number): number => {
     let h = baseTerrainHeight(x, z);
-    // Slightly smooth road corridors and keep small clearance at edges.
     for (let i = 0; i < rawRoadLines.length; i++) {
       const rl = rawRoadLines[i];
-      if (rl.kind === 'foot') continue;
+      if (rl.kind === 'foot' || !inBounds(x, z, rl.bounds)) continue;
       const n = nearestOnPolyline(x, z, rl.pts);
       if (n.dist < rl.width * 0.85) {
-        // Avoid raising ground under bridges.
-        const rDist = nearestOnPolyline(x, z, river).dist;
-        const oDist = nearestOnPolyline(x, z, outlet).dist;
+        const rDist = inBounds(x, z, riverBounds) ? nearestOnPolyline(x, z, river).dist : 99;
+        const oDist = inBounds(x, z, outletBounds) ? nearestOnPolyline(x, z, outlet).dist : 99;
         if (rDist > 9 && oDist > 7) {
           const avg =
             (baseTerrainHeight(n.cx - n.tz * 1.4, n.cz + n.tx * 1.4) +
@@ -655,10 +690,58 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     return h;
   };
 
+  // Lazy memoized 192x192 height grid spanning [-450, 450]:
+  // Zero startup bake overhead (instant world gen & tests) while guaranteeing O(1) bilinear runtime queries.
+  const GRID_N = 192;
+  const GRID_MIN = -450;
+  const GRID_SPAN = 900;
+  const GRID_STEP = GRID_SPAN / (GRID_N - 1);
+  const INV_GRID_STEP = 1 / GRID_STEP;
+  const heightGrid = new Float32Array(GRID_N * GRID_N);
+  heightGrid.fill(Number.NaN);
+
+  const sampleGridNode = (ix: number, iz: number): number => {
+    const idx = iz * GRID_N + ix;
+    let val = heightGrid[idx];
+    if (Number.isNaN(val)) {
+      val = analyticTerrainHeightAt(GRID_MIN + ix * GRID_STEP, GRID_MIN + iz * GRID_STEP);
+      heightGrid[idx] = val;
+    }
+    return val;
+  };
+
+  const terrainHeightAt = (x: number, z: number): number => {
+    const fx = (x - GRID_MIN) * INV_GRID_STEP;
+    const fz = (z - GRID_MIN) * INV_GRID_STEP;
+    if (fx < 0 || fz < 0 || fx >= GRID_N - 1 || fz >= GRID_N - 1) {
+      return analyticTerrainHeightAt(x, z);
+    }
+    const ix = fx | 0;
+    const iz = fz | 0;
+    const tx = fx - ix;
+    const tz = fz - iz;
+    const h00 = sampleGridNode(ix, iz);
+    const h10 = sampleGridNode(ix + 1, iz);
+    const h01 = sampleGridNode(ix, iz + 1);
+    const h11 = sampleGridNode(ix + 1, iz + 1);
+    const hx0 = h00 + (h10 - h00) * tx;
+    const hx1 = h01 + (h11 - h01) * tx;
+    return hx0 + (hx1 - hx0) * tz;
+  };
+
+  const jettyHeightAt = (x: number, z: number): number | null => {
+    if (x >= pondX + 15.8 && x <= pondX + 32.2 && Math.abs(z - (pondZ + 2)) <= 1.45) {
+      return pondWaterY + 0.79;
+    }
+    return null;
+  };
+
   const surfaceHeightAt = (x: number, z: number): number => {
     const deck = deckHeightAt(x, z);
     const ground = terrainHeightAt(x, z);
     if (deck !== null && deck >= ground - 0.15) return deck;
+    const jetty = jettyHeightAt(x, z);
+    if (jetty !== null && jetty >= ground) return jetty;
     return ground;
   };
 
@@ -723,7 +806,9 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     };
   });
 
-  // Spatial lookup helpers.
+  const roadBounds = roads.map((r) => computePolyBounds(r.points, r.width * 0.5 + 1.6));
+
+  // Spatial lookup helpers with AABB pre-checks (fast even across dense meadows & 60 Hz ticks).
   const roadInfoAt = (
     x: number,
     z: number,
@@ -734,6 +819,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     let bestTZ = -1;
     let bestW = 3.2;
     for (let i = 0; i < roads.length; i++) {
+      if (!inBounds(x, z, roadBounds[i])) continue;
       const r = roads[i];
       const n = nearestOnPolyline(x, z, r.points);
       const half = r.width * 0.5;
@@ -771,28 +857,35 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       isPond = true;
     }
 
-    const rn = nearestOnPolyline(x, z, river);
-    const rs = river[rn.segIndex];
-    const rEdge = rn.dist - rs.halfWidth;
-    if (rEdge < bestDistEdge) {
-      bestDistEdge = rEdge;
-      bestWaterY = rs.waterY;
-      bestDX = rs.dirX;
-      bestDZ = rs.dirZ;
-      isPond = false;
+    if (inBounds(x, z, riverBounds)) {
+      const rn = nearestOnPolyline(x, z, river);
+      const rs = river[rn.segIndex];
+      const rEdge = rn.dist - rs.halfWidth;
+      if (rEdge < bestDistEdge) {
+        bestDistEdge = rEdge;
+        bestWaterY = rs.waterY;
+        bestDX = rs.dirX;
+        bestDZ = rs.dirZ;
+        isPond = false;
+      }
     }
 
-    const on = nearestOnPolyline(x, z, outlet);
-    const os = outlet[on.segIndex];
-    const oEdge = on.dist - os.halfWidth;
-    if (oEdge < bestDistEdge) {
-      bestDistEdge = oEdge;
-      bestWaterY = os.waterY;
-      bestDX = os.dirX;
-      bestDZ = os.dirZ;
-      isPond = false;
+    if (inBounds(x, z, outletBounds)) {
+      const on = nearestOnPolyline(x, z, outlet);
+      const os = outlet[on.segIndex];
+      const oEdge = on.dist - os.halfWidth;
+      if (oEdge < bestDistEdge) {
+        bestDistEdge = oEdge;
+        bestWaterY = os.waterY;
+        bestDX = os.dirX;
+        bestDZ = os.dirZ;
+        isPond = false;
+      }
     }
 
+    if (bestDistEdge >= 45) {
+      return { inWater: false, depth: 0, waterY: bestWaterY, distToEdge: bestDistEdge, dirX: bestDX, dirZ: bestDZ, isPond };
+    }
     const groundY = terrainHeightAt(x, z);
     const depth = Math.max(0, bestWaterY - groundY);
     const inWater = bestDistEdge < 0 && depth > 0.08;
@@ -802,9 +895,9 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   const isWalkableWater = (x: number, z: number): boolean => {
     if (deckHeightAt(x, z) !== null) return true;
     // Allow walking onto the Reedwater fishing jetty deck.
-    if (x >= pondX + 10 && x <= pondX + 36 && Math.abs(z - (pondZ + 2)) <= 1.8) return true;
+    if (jettyHeightAt(x, z) !== null) return true;
     const ri = riverInfoAt(x, z);
-    return !ri.inWater || ri.depth < 0.45;
+    return !ri.inWater || ri.depth < 0.65;
   };
 
   // Finalize landmarks with surface heights.
@@ -825,9 +918,10 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     landmarkList.push(lm);
   });
 
-  // Helper to check road/bridge/water clearance for props.
+  // Helper to check road/bridge/water clearance for props (AABB-guarded).
   const isClearOfRoads = (x: number, z: number, minPad = 1.6): boolean => {
     for (let i = 0; i < roads.length; i++) {
+      if (!inBounds(x, z, roadBounds[i])) continue;
       const r = roads[i];
       if (nearestOnPolyline(x, z, r.points).dist < r.width * 0.5 + minPad) return false;
     }
@@ -838,6 +932,25 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   const bRng = createStream(GENERATOR_VERSION, seed, 'buildings');
   const buildings: Building[] = [];
   const colliders: Collider[] = [];
+
+  // Bridge parapet railing colliders so player & bike stay safely on deck!
+  bridges.forEach((b) => {
+    const yaw = Math.atan2(b.dirX, b.dirZ);
+    const px = -b.dirZ;
+    const pz = b.dirX;
+    for (const side of [-1, 1]) {
+      const off = side * (b.halfWidth + 0.25);
+      colliders.push({
+        kind: 'box',
+        x: b.x + px * off,
+        z: b.z + pz * off,
+        halfW: 0.22,
+        halfD: b.length * 0.5 + 0.6,
+        yaw,
+        label: `${b.id}_rail`,
+      });
+    }
+  });
 
   const millX = lmDefs.mill_green.x + 12;
   const millZ = lmDefs.mill_green.z - 22;
@@ -1362,18 +1475,19 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   for (let i = 0; i < 65; i++) {
     const rs = river[Math.floor(rRng.next() * river.length)];
     const side = rRng.sign();
-    const distFromCenter = rs.halfWidth * rRng.range(0.55, 1.35);
+    const distFromCenter = rs.halfWidth * rRng.range(0.84, 1.38);
     const rx = rs.x + -rs.dirZ * side * distFromCenter;
     const rz = rs.z + rs.dirX * side * distFromCenter;
-    if (Math.hypot(rx - mainB.x, rz - mainB.z) < 7) continue;
+    if (Math.hypot(rx - mainB.x, rz - mainB.z) < 12) continue;
+    if (Math.hypot(rx - westB.x, rz - westB.z) < 10) continue;
     rocks.push({
       id: `rrock_${i}`,
       x: rx,
-      y: Math.max(terrainHeightAt(rx, rz), rs.waterY - 0.35),
+      y: Math.max(terrainHeightAt(rx, rz), rs.waterY - 0.3),
       z: rz,
-      scaleX: rRng.range(0.55, 1.8),
-      scaleY: rRng.range(0.4, 1.05),
-      scaleZ: rRng.range(0.55, 1.6),
+      scaleX: rRng.range(0.65, 1.85),
+      scaleY: rRng.range(0.38, 0.95),
+      scaleZ: rRng.range(0.65, 1.65),
       yaw: rRng.range(0, Math.PI * 2),
       isRiver: true,
     });

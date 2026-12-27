@@ -40,7 +40,7 @@ export function createSharedPaintUniforms(): PaintUniforms {
     uAmbientColor: { value: new THREE.Color('#7f8da6') },
     uShadowTint: { value: new THREE.Color('#493950') },
     uFogColor: { value: new THREE.Color('#cfb9a8') },
-    uFogDensity: { value: 0.0019 },
+    uFogDensity: { value: 0.0018 },
     uLanternPos: { value: new THREE.Vector3(0, 12, 150) },
     uLanternLevel: { value: 0.15 },
     uSnowFactor: { value: 0.0 },
@@ -61,8 +61,9 @@ export function createSharedPaintUniforms(): PaintUniforms {
 }
 
 /**
- * Shared painterly lighting helper chunk — softened 3-band ramp with plum/blue/teal shadows,
- * subtle bristle relief on sunlit edges, traveler lantern pool at night, and fog applied last.
+ * Shared painterly lighting helper chunk — warm/cool hemisphere fill, softened 3-band
+ * oil-paint ramp with plum/blue/teal shadows, bristle relief highlights, traveler lantern pool,
+ * and horizon-matched atmospheric fog applied last.
  */
 const PAINTERLY_LIGHT_CHUNK = /* glsl */ `
 vec3 applyPainterlyLight(
@@ -81,35 +82,42 @@ vec3 applyPainterlyLight(
   float fogDensity
 ) {
   float ndl = dot(N, sunDir);
-  // Softened oil-paint terminator ramp (large masses first, warm light side, cool shadow side)
-  float midMask = smoothstep(-0.22, 0.25, ndl);
-  float hiMask = smoothstep(0.32, 0.78, ndl + (strokeRelief - 0.5) * 0.26);
+  float hemi = N.y * 0.5 + 0.5;
+  // Softened oil-paint terminator ramp
+  float midMask = smoothstep(-0.22, 0.28, ndl);
+  float hiMask = smoothstep(0.32, 0.80, ndl + (strokeRelief - 0.5) * 0.22);
 
-  vec3 coolShadow = mix(albedo * 0.42, shadowTint * (0.45 + dot(albedo, vec3(0.3, 0.5, 0.2)) * 0.65), 0.58);
-  vec3 litMid = albedo * mix(ambientColor * 0.95, sunColor * (0.72 + sunIntensity * 0.34), 0.62);
-  vec3 litHi = albedo * sunColor * (0.92 + sunIntensity * 0.48) + vec3(0.06, 0.04, 0.01) * (strokeRelief * hiMask);
+  // Respect true twilight/night shadow depth instead of forcing a bright daytime floor
+  float nightDark = clamp(sunIntensity * 1.15, 0.16, 1.0);
+  vec3 skyFill = mix(shadowTint * 0.65, ambientColor * 0.86, hemi);
+  vec3 coolShadow = mix(albedo * skyFill * 1.08, albedo * (0.14 + 0.26 * nightDark), 0.36) + shadowTint * 0.03 * (1.0 - hemi);
+  vec3 litMid = albedo * mix(ambientColor * 0.88, sunColor * (0.58 + sunIntensity * 0.42), 0.68);
+  vec3 litHi = albedo * sunColor * (0.72 + sunIntensity * 0.62) + vec3(0.055, 0.04, 0.015) * (strokeRelief * hiMask * nightDark);
 
   vec3 col = mix(coolShadow, litMid, midMask);
-  col = mix(col, litHi, hiMask * 0.62);
+  col = mix(col, litHi, hiMask * 0.68);
 
-  // Warm rim / grazing light on edges
+  // Subtle grazing rim light (golden sunset / gentle silver moonlight)
   vec3 viewDir = normalize(cameraPosition - worldPos);
-  float rim = pow(clamp(1.0 - max(0.0, dot(viewDir, N)), 0.0, 1.0), 2.8);
-  float sunRim = smoothstep(-0.2, 0.6, dot(sunDir, -viewDir) * 0.5 + 0.5);
-  col += sunColor * rim * sunRim * 0.14 * sunIntensity;
+  float rim = pow(clamp(1.0 - max(0.0, dot(viewDir, N)), 0.0, 1.0), 3.0);
+  float sunRim = smoothstep(-0.2, 0.65, dot(sunDir, -viewDir) * 0.5 + 0.5);
+  col += sunColor * rim * sunRim * (0.06 + 0.14 * nightDark);
 
-  // Local warm traveler lantern pool at dusk & night
+  // Cozy localized traveler lantern pool at dusk & night (never blasts flat yellow over dark clothes!)
   if (lanternLevel > 0.01) {
     vec3 lVec = lanternPos - worldPos;
     float d = length(lVec);
-    float att = clamp(1.0 - d / 16.0, 0.0, 1.0);
-    att = att * att * (0.45 + 0.55 * max(0.0, dot(N, normalize(lVec + vec3(0.0, 0.001, 0.0)))));
-    col += vec3(1.0, 0.71, 0.34) * att * lanternLevel * 1.15 * albedo;
+    float falloff = clamp(1.0 - d / 8.5, 0.0, 1.0);
+    falloff = falloff * falloff;
+    float nDotL = max(0.0, dot(N, normalize(lVec + vec3(0.0, 0.001, 0.0))));
+    float att = falloff * (0.12 + 0.88 * nDotL);
+    vec3 lanternTint = mix(vec3(0.95, 0.5, 0.16), vec3(1.0, 0.78, 0.42), falloff);
+    col += lanternTint * att * lanternLevel * (0.02 + albedo * 0.76);
   }
 
   // Distance fog applied AFTER shading
   float camDist = length(cameraPosition - worldPos);
-  float fogF = 1.0 - exp(-pow(camDist * fogDensity, 1.65));
+  float fogF = 1.0 - exp(-pow(camDist * fogDensity, 1.55));
   col = mix(col, fogColor, clamp(fogF, 0.0, 0.96));
   return col;
 }
@@ -140,15 +148,15 @@ export function createPaintedTerrainMaterial(
       uRoadTrack: u.uRoadTrack,
     },
     vertexShader: /* glsl */ `
-      // x = roadFactor, y = roadTrackOffset, z = litter/biome mask, w = rock/slope hint
       attribute vec4 aPaintMask;
-      // xy = road tangent direction for world-anchored brush flow
       attribute vec2 aFlowDir;
+      attribute float aShoreMask;
 
       varying vec3 vWorldPos;
       varying vec3 vNormal;
       varying vec4 vMask;
       varying vec2 vFlowDir;
+      varying float vShore;
 
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
@@ -156,6 +164,7 @@ export function createPaintedTerrainMaterial(
         vNormal = normalize(mat3(modelMatrix) * normal);
         vMask = aPaintMask;
         vFlowDir = aFlowDir;
+        vShore = aShoreMask;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -181,6 +190,7 @@ export function createPaintedTerrainMaterial(
       varying vec3 vNormal;
       varying vec4 vMask;
       varying vec2 vFlowDir;
+      varying float vShore;
 
       ${PAINTERLY_LIGHT_CHUNK}
 
@@ -188,50 +198,56 @@ export function createPaintedTerrainMaterial(
         vec3 N = normalize(vNormal);
         float slope = 1.0 - max(0.0, N.y);
 
-        // World-anchored directional brush sampling (NEVER swims with camera!)
-        vec2 fDir = normalize(length(vFlowDir) > 0.05 ? vFlowDir : vec2(0.86, 0.5));
-        vec2 fPerp = vec2(-fDir.y, fDir.x);
-        vec2 orientedUV = vec2(dot(vWorldPos.xz, fDir), dot(vWorldPos.xz, fPerp));
-
-        vec3 bNear = texture2D(uBrushTex, orientedUV * 0.14).rgb;
-        vec3 bFar = texture2D(uBrushTex, vWorldPos.xz * 0.036 + vec2(0.31, 0.17)).rgb;
+        // Clean world-space multi-scale brush grain (zero rotating-vector concentric diamond rings!)
+        mat2 rotUV = mat2(0.8, -0.6, 0.6, 0.8);
+        vec3 bNear = texture2D(uBrushTex, vWorldPos.xz * 0.14).rgb;
+        vec3 bMid = texture2D(uBrushTex, (rotUV * vWorldPos.xz) * 0.065 + vec2(0.41, 0.23)).rgb;
+        vec3 bFar = texture2D(uBrushTex, vWorldPos.xz * 0.022 + vec2(0.17, 0.61)).rgb;
         float camDist = length(cameraPosition - vWorldPos);
-        float detailFade = smoothstep(22.0, 120.0, camDist);
-        vec3 brush = mix(bNear, bFar, detailFade * 0.7);
+        float detailFade = smoothstep(24.0, 120.0, camDist);
+        vec3 brush = mix(bNear * 0.62 + bMid * 0.38, bFar * 0.6 + bMid * 0.4, detailFade * 0.72);
 
-        // Large-mass meadow color variation
-        float patchVar = sin(vWorldPos.x * 0.029) * cos(vWorldPos.z * 0.024) * 0.5 + 0.5;
-        vec3 grassCol = mix(uGrassDark, uGrassMid, smoothstep(0.18, 0.72, patchVar + (brush.g - 0.5) * 0.35));
-        grassCol = mix(grassCol, uGrassLight, smoothstep(0.55, 0.92, bFar.r * 0.65 + patchVar * 0.4));
+        // Rich meadow color patchiness so terrain reads like a lush oil painting everywhere
+        float patchVar = sin(vWorldPos.x * 0.024) * cos(vWorldPos.z * 0.021) * 0.5 + 0.5;
+        float patchFine = sin(vWorldPos.x * 0.085 + vWorldPos.z * 0.055 + bMid.g * 2.2) * 0.5 + 0.5;
+        vec3 grassCol = mix(uGrassDark, uGrassMid, smoothstep(0.14, 0.72, patchVar + (brush.g - 0.5) * 0.38));
+        grassCol = mix(grassCol, uGrassLight, smoothstep(0.54, 0.9, bFar.r * 0.5 + patchVar * 0.3 + patchFine * 0.22));
 
         // Leaf litter / orchard floor / forest moss tint
-        vec3 litterCol = mix(vec3(0.45, 0.25, 0.15), vec3(0.68, 0.41, 0.18), brush.g);
+        vec3 litterCol = mix(vec3(0.40, 0.22, 0.12), vec3(0.64, 0.38, 0.16), brush.g);
         grassCol = mix(grassCol, litterCol, vMask.z * (1.0 - uSnowFactor * 0.75));
 
-        // Cliff / steep rock faces with cool painterly stone hues
-        float rockMask = smoothstep(0.24, 0.48, slope + vMask.w * 0.16);
-        vec3 rockCol = mix(vec3(0.31, 0.30, 0.34), vec3(0.52, 0.49, 0.46), brush.b);
+        // Cliff / steep rock faces with cool stratified alpine granite strokes
+        float rockMask = smoothstep(0.18, 0.39, slope + vMask.w * 0.16);
+        float strata = sin(vWorldPos.y * 0.85 + bMid.r * 2.4) * 0.5 + 0.5;
+        vec3 rockDark = vec3(0.24, 0.29, 0.36);
+        vec3 rockLight = vec3(0.50, 0.56, 0.63);
+        vec3 rockCol = mix(rockDark, rockLight, smoothstep(0.2, 0.82, brush.b * 0.58 + strata * 0.32 + 0.08));
         vec3 ground = mix(grassCol, rockCol, rockMask);
 
-        // Road with two visible worn dirt tracks sweeping along road tangent
-        float roadF = clamp(vMask.x, 0.0, 1.0);
+        // Soft feathered road verge (subtle base tint; primary crisp ribbon sits flush above on road mesh!)
+        float roadNoise = (bNear.r - 0.5) * 0.22 + (bMid.g - 0.5) * 0.16;
+        float roadF = smoothstep(0.18, 0.82, clamp(vMask.x + roadNoise, 0.0, 1.0));
         float tracks = smoothstep(0.22, 0.72, vMask.y);
-        vec3 roadCol = mix(uRoadMid, uRoadTrack, tracks * (0.65 + (brush.r - 0.5) * 0.35));
-        roadCol *= 0.88 + brush.g * 0.24;
-        ground = mix(ground, roadCol, roadF);
+        vec3 roadCol = mix(uRoadMid, uRoadTrack, tracks * (0.6 + (brush.r - 0.5) * 0.32));
+        roadCol *= 0.84 + brush.g * 0.26;
+        // Darken soft mossy grass shoulder right next to the path edge
+        float verge = smoothstep(0.05, 0.35, roadF) * (1.0 - smoothstep(0.45, 0.85, roadF));
+        ground = mix(ground, grassCol * 0.82, verge * 0.35);
+        ground = mix(ground, roadCol, roadF * 0.92);
 
-        // Riverbed gravel / sand edge
-        float bankMask = smoothstep(0.05, 0.35, max(0.0, 2.5 - vWorldPos.y)) * (1.0 - roadF);
-        ground = mix(ground, vec3(0.44, 0.39, 0.33) * (0.85 + brush.r * 0.3), bankMask * 0.55);
+        // Tight moist riverbank gravel & dark mossy pebbles strictly along actual shoreline
+        float bankMask = smoothstep(0.08, 0.85, vShore + (brush.r - 0.5) * 0.18) * (1.0 - roadF * 0.65);
+        vec3 sandCol = mix(vec3(0.26, 0.24, 0.21), vec3(0.46, 0.41, 0.34), brush.r);
+        ground = mix(ground, sandCol, bankMask * 0.72);
 
-        // Seasonal snow accumulation on upward faces, thinned where people walk!
-        float snowUp = smoothstep(0.48, 0.85, N.y);
+        // Seasonal snow accumulation on upward faces, thinned along worn roads
+        float snowUp = smoothstep(0.46, 0.84, N.y);
         float snowPathThin = 1.0 - roadF * 0.58;
-        float snowAmt = uSnowFactor * snowUp * snowPathThin * smoothstep(0.22, 0.78, bFar.r * 0.6 + 0.35);
-        vec3 snowCol = mix(vec3(0.75, 0.84, 0.90), vec3(0.93, 0.96, 0.98), brush.b);
+        float snowAmt = uSnowFactor * snowUp * snowPathThin * smoothstep(0.22, 0.76, bFar.r * 0.58 + 0.36);
+        vec3 snowCol = mix(vec3(0.76, 0.84, 0.91), vec3(0.94, 0.97, 0.99), brush.b);
         ground = mix(ground, snowCol, clamp(snowAmt, 0.0, 0.94));
 
-        // Add subtle bristle luminance breakup
         ground *= 0.9 + (brush.r - 0.5) * 0.24;
 
         vec3 finalCol = applyPainterlyLight(
@@ -270,7 +286,7 @@ export interface SolidPaintOptions {
   doubleSide?: boolean;
   vertexColors?: boolean;
   relief?: number;
-  alphaTest?: number;
+  map?: THREE.Texture;
 }
 
 export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.ShaderMaterial {
@@ -280,6 +296,8 @@ export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.Shade
     uniforms: {
       uColor: { value: baseColor },
       uBrushTex: { value: opts.brushTex },
+      uAlbedoMap: { value: opts.map ?? opts.brushTex },
+      uHasAlbedoMap: { value: opts.map ? 1.0 : 0.0 },
       uBrushScale: { value: opts.scale ?? 0.38 },
       uUseLocal: { value: opts.useLocalSpace ? 1.0 : 0.0 },
       uSnowCap: { value: opts.snowCap === false ? 0.0 : 1.0 },
@@ -304,6 +322,7 @@ export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.Shade
       varying vec3 vSamplePos;
       varying vec3 vNormal;
       varying vec3 vLocalNormal;
+      varying vec2 vUv;
       #ifdef USE_COLOR
         varying vec3 vVColor;
       #endif
@@ -323,6 +342,7 @@ export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.Shade
         vSamplePos = position;
         vNormal = normalize(mat3(modelMatrix) * n);
         vLocalNormal = normalize(normal);
+        vUv = uv;
         #ifdef USE_COLOR
           vVColor = color;
         #endif
@@ -335,6 +355,8 @@ export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.Shade
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
       uniform sampler2D uBrushTex;
+      uniform sampler2D uAlbedoMap;
+      uniform float uHasAlbedoMap;
       uniform float uBrushScale;
       uniform float uUseLocal;
       uniform float uSnowCap;
@@ -356,6 +378,7 @@ export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.Shade
       varying vec3 vSamplePos;
       varying vec3 vNormal;
       varying vec3 vLocalNormal;
+      varying vec2 vUv;
       #ifdef USE_COLOR
         varying vec3 vVColor;
       #endif
@@ -371,13 +394,15 @@ export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.Shade
         vec3 an = abs(mix(N, normalize(vLocalNormal), uUseLocal));
         vec3 blend = an / max(0.0001, an.x + an.y + an.z);
 
-        // Triplanar world- or local-anchored brush strokes
         vec3 bx = texture2D(uBrushTex, sp.zy).rgb;
         vec3 by = texture2D(uBrushTex, sp.xz).rgb;
         vec3 bz = texture2D(uBrushTex, sp.xy).rgb;
         vec3 brush = bx * blend.x + by * blend.y + bz * blend.z;
 
         vec3 albedo = uColor;
+        if (uHasAlbedoMap > 0.5) {
+          albedo *= texture2D(uAlbedoMap, vUv).rgb;
+        }
         #ifdef USE_COLOR
           albedo *= vVColor;
         #endif
@@ -385,11 +410,9 @@ export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.Shade
           albedo *= vIColor;
         #endif
 
-        // Subtle pigment & bristle variance per surface
-        albedo *= 0.86 + brush.r * 0.28;
-        albedo += (brush.g - 0.5) * 0.045;
+        albedo *= 0.87 + brush.r * 0.26;
+        albedo += (brush.g - 0.5) * 0.04;
 
-        // Seasonal snow caps on upward-facing roofs, rocks, posts, limbs
         if (uSnowCap > 0.5 && uSnowFactor > 0.01) {
           float sAmt = uSnowFactor * smoothstep(0.45, 0.85, N.y) * smoothstep(0.2, 0.72, brush.r);
           vec3 snowCol = mix(vec3(0.76, 0.85, 0.92), vec3(0.95, 0.97, 0.99), brush.b);
@@ -412,7 +435,6 @@ export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.Shade
           uFogDensity
         );
 
-        // Warm lit windows / lanterns at dusk & night
         col += uEmissive * (1.0 - uEmissiveNight + uEmissiveNight * uLanternLevel * 1.65);
 
         gl_FragColor = vec4(col, 1.0);
@@ -451,7 +473,7 @@ export function createFoliageStrokeMaterial(
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       attribute float aSeasonOffset;
-      attribute float aKind; // 0=deciduous, 1=spruce, 2=orchard
+      attribute float aKind;
 
       uniform float uTime;
       uniform vec2 uWindDir;
@@ -466,6 +488,18 @@ export function createFoliageStrokeMaterial(
       varying float vAlive;
 
       void main() {
+        float dropThreshold = aKind < 0.5 ? uLeafLoss * 0.78 : (aKind > 1.5 ? uLeafLoss * 0.6 : 0.0);
+        vAlive = step(dropThreshold, aSeasonOffset);
+        if (vAlive < 0.5) {
+          vUv = uv;
+          vKind = aKind;
+          vColor = vec3(0.0);
+          vWorldPos = vec3(0.0);
+          vNormal = vec3(0.0, 1.0, 0.0);
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+
         vUv = uv;
         vKind = aKind;
         #ifdef USE_INSTANCING_COLOR
@@ -474,23 +508,20 @@ export function createFoliageStrokeMaterial(
           vColor = vec3(0.85, 0.56, 0.22);
         #endif
 
-        // Per-tree seasonal leaf thinning for deciduous & orchard crowns (spruce stays full!).
-        float dropThreshold = aKind < 0.5 ? uLeafLoss * 0.78 : (aKind > 1.5 ? uLeafLoss * 0.6 : 0.0);
-        vAlive = step(dropThreshold, aSeasonOffset);
-
         vec4 basePos = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         vec3 pos = position;
 
-        // Gentle wind sway anchored near cluster center
         float phase = basePos.x * 0.14 + basePos.z * 0.11 + aSeasonOffset * 6.283;
-        float gust = sin(uTime * 1.4 + phase) * 0.09 + sin(uTime * 2.9 + phase * 1.7) * 0.03;
+        float gust = sin(uTime * 1.35 + phase) * 0.1 + sin(uTime * 2.7 + phase * 1.6) * 0.035;
         pos.x += uWindDir.x * gust * uWindStrength * (0.4 + uv.y * 0.6);
         pos.z += uWindDir.y * gust * uWindStrength * (0.4 + uv.y * 0.6);
 
-        vec4 instPos = instanceMatrix * vec4(pos * vAlive, 1.0);
+        vec4 instPos = instanceMatrix * vec4(pos, 1.0);
         vec4 wp = modelMatrix * instPos;
         vWorldPos = wp.xyz;
-        vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+        // Soft upward-biased spherical-like crown normal so canopies look lush & volumetric
+        vec3 rawN = mat3(modelMatrix) * mat3(instanceMatrix) * normal;
+        vNormal = normalize(mix(rawN, vec3(0.0, 1.0, 0.0), 0.35 + uv.y * 0.25));
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -519,19 +550,17 @@ export function createFoliageStrokeMaterial(
 
       void main() {
         if (vAlive < 0.5) discard;
-        // Sample padded cell in 3x2 brush atlas
         vec2 cellUV = (uCell + mix(vec2(0.08), vec2(0.92), vUv)) / vec2(3.0, 2.0);
         vec3 brush = texture2D(uAtlas, cellUV).rgb;
-        if (brush.r < 0.36) discard;
+        if (brush.r < 0.34) discard;
 
-        vec3 albedo = vColor * (0.85 + brush.g * 0.3);
-        // Thick snow marks on spruce crowns in winter!
+        // Subtle dark base to warm sunlit tip across each painted leaf cluster
+        vec3 albedo = vColor * mix(0.76, 1.18, vUv.y) * (0.88 + brush.g * 0.24);
         if (vKind > 0.5 && vKind < 1.5 && uSnowFactor > 0.05) {
           float sMix = uSnowFactor * smoothstep(0.32, 0.85, vUv.y + brush.b * 0.25);
-          albedo = mix(albedo, vec3(0.84, 0.91, 0.95), clamp(sMix * 0.88, 0.0, 0.9));
+          albedo = mix(albedo, vec3(0.84, 0.91, 0.96), clamp(sMix * 0.88, 0.0, 0.9));
         }
 
-        // Flip normal gently to face sun slightly for soft painterly foliage massing
         vec3 N = normalize(vNormal);
         vec3 finalCol = applyPainterlyLight(
           albedo,
@@ -548,6 +577,11 @@ export function createFoliageStrokeMaterial(
           uFogColor,
           uFogDensity
         );
+
+        // Warm backlight leaf translucency when looking toward the sun
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float trans = pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 3.0) * vUv.y;
+        finalCol += albedo * uSunColor * trans * 0.28 * uSunIntensity;
 
         gl_FragColor = vec4(finalCol, 1.0);
         #include <tonemapping_fragment>
@@ -588,8 +622,22 @@ export function createGrassStrokeMaterial(
       varying vec3 vWorldPos;
       varying vec3 vColor;
       varying float vFade;
+      varying float vGust;
 
       void main() {
+        vec4 origin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float camDist = length(cameraPosition - origin.xyz);
+        // Extended distance range so dense meadows sweep smoothly across the valley hills
+        vFade = 1.0 - smoothstep(74.0, 152.0, camDist);
+        if (vFade < 0.05) {
+          vUv = uv;
+          vColor = vec3(0.0);
+          vWorldPos = vec3(0.0);
+          vGust = 0.0;
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+
         vUv = uv;
         #ifdef USE_INSTANCING_COLOR
           vColor = instanceColor;
@@ -597,17 +645,16 @@ export function createGrassStrokeMaterial(
           vColor = vec3(0.55, 0.62, 0.28);
         #endif
 
-        vec4 origin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float camDist = length(cameraPosition - origin.xyz);
-        // Smooth distance thinning so distant grass stays quiet and calm.
-        vFade = 1.0 - smoothstep(42.0, 92.0, camDist);
-
+        // Rolling wind wave sweeping across the meadow
+        float wave = sin(origin.x * 0.085 + origin.z * 0.065 - uTime * 1.9) * 0.5 + 0.5;
+        vGust = wave;
         vec3 pos = position;
-        float phase = origin.x * 0.12 + origin.z * 0.12;
-        float sway = sin(uTime * 1.65 + phase) * 0.16 + sin(uTime * 3.1 + phase * 1.4) * 0.05;
+        float phase = origin.x * 0.14 + origin.z * 0.13;
+        float sway = sin(uTime * 1.7 + phase) * 0.14 + (wave - 0.3) * 0.22;
         float h = uv.y * uv.y;
         pos.x += uWindDir.x * sway * uWindStrength * h;
         pos.z += uWindDir.y * sway * uWindStrength * h;
+        pos.y *= mix(0.85, 1.0, vFade);
 
         vec4 wp = modelMatrix * instanceMatrix * vec4(pos * vFade, 1.0);
         vWorldPos = wp.xyz;
@@ -631,21 +678,23 @@ export function createGrassStrokeMaterial(
       varying vec3 vWorldPos;
       varying vec3 vColor;
       varying float vFade;
+      varying float vGust;
 
       ${PAINTERLY_LIGHT_CHUNK}
 
       void main() {
         if (vFade < 0.05) discard;
-        // Atlas cell (0, 1) is tapered grass blade cluster
-        vec2 cellUV = (vec2(0.0, 1.0) + mix(vec2(0.05), vec2(0.95), vUv)) / vec2(3.0, 2.0);
+        // CRITICAL: drawGrassCluster is canvas bottom-left -> WebGL UV cell (0, 0) with flipY=true!
+        vec2 cellUV = (vec2(0.0, 0.0) + mix(vec2(0.03), vec2(0.97), vUv)) / vec2(3.0, 2.0);
         vec3 brush = texture2D(uAtlas, cellUV).rgb;
-        if (brush.r < 0.42) discard;
+        if (brush.r < 0.3) discard;
 
-        vec3 albedo = mix(vColor * 0.72, vColor * 1.18, vUv.y);
+        // Grounded dark roots transitioning into sunlit wind-swept tips
+        vec3 albedo = mix(vColor * 0.48, vColor * (1.2 + vGust * 0.26), smoothstep(0.0, 0.92, vUv.y));
         if (uSnowFactor > 0.1) {
-          albedo = mix(albedo, vec3(0.84, 0.90, 0.94), uSnowFactor * smoothstep(0.45, 0.95, vUv.y) * 0.85);
+          albedo = mix(albedo, vec3(0.86, 0.91, 0.96), uSnowFactor * smoothstep(0.42, 0.92, vUv.y) * 0.85);
         }
-        vec3 N = normalize(vec3(0.0, 0.92, 0.35));
+        vec3 N = normalize(vec3(0.0, 0.94, 0.28));
         vec3 finalCol = applyPainterlyLight(
           albedo,
           N,
@@ -670,6 +719,114 @@ export function createGrassStrokeMaterial(
   });
 }
 
+export function createWildflowerMaterial(
+  softSpriteTex: THREE.Texture,
+  u: PaintUniforms,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSprite: { value: softSpriteTex },
+      uTime: u.uTime,
+      uWindDir: u.uWindDir,
+      uWindStrength: u.uWindStrength,
+      uSunDir: u.uSunDir,
+      uSunColor: u.uSunColor,
+      uSunIntensity: u.uSunIntensity,
+      uAmbientColor: u.uAmbientColor,
+      uShadowTint: u.uShadowTint,
+      uFogColor: u.uFogColor,
+      uFogDensity: u.uFogDensity,
+      uLanternPos: u.uLanternPos,
+      uLanternLevel: u.uLanternLevel,
+      uSnowFactor: u.uSnowFactor,
+    },
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec2 uWindDir;
+      uniform float uWindStrength;
+      uniform float uSnowFactor;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vColor;
+      varying float vFade;
+
+      void main() {
+        vec4 origin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float camDist = length(cameraPosition - origin.xyz);
+        vFade = (1.0 - smoothstep(42.0, 96.0, camDist)) * (1.0 - smoothstep(0.25, 0.65, uSnowFactor));
+        if (vFade < 0.05) {
+          vUv = uv;
+          vColor = vec3(0.0);
+          vWorldPos = vec3(0.0);
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+        vUv = uv;
+        #ifdef USE_INSTANCING_COLOR
+          vColor = instanceColor;
+        #else
+          vColor = vec3(0.95, 0.85, 0.45);
+        #endif
+        vec3 pos = position;
+        float sway = sin(uTime * 1.9 + origin.x * 0.25 + origin.z * 0.19) * 0.1;
+        pos.x += uWindDir.x * sway * uWindStrength * uv.y;
+        pos.z += uWindDir.y * sway * uWindStrength * uv.y;
+        vec4 wp = modelMatrix * instanceMatrix * vec4(pos * vFade, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uSprite;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunIntensity;
+      uniform vec3 uAmbientColor;
+      uniform vec3 uShadowTint;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform vec3 uLanternPos;
+      uniform float uLanternLevel;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vColor;
+      varying float vFade;
+
+      ${PAINTERLY_LIGHT_CHUNK}
+
+      void main() {
+        if (vFade < 0.05) discard;
+        // Soft round blossom crown with warm golden eye in center
+        float a = texture2D(uSprite, vUv).a;
+        if (a < 0.35) discard;
+        float centerD = length(vUv - vec2(0.5));
+        vec3 albedo = mix(vec3(0.98, 0.86, 0.36), vColor, smoothstep(0.12, 0.24, centerD));
+        vec3 finalCol = applyPainterlyLight(
+          albedo,
+          vec3(0.0, 1.0, 0.0),
+          vWorldPos,
+          0.6,
+          uSunDir,
+          uSunColor,
+          uSunIntensity,
+          uAmbientColor,
+          uShadowTint,
+          uLanternPos,
+          uLanternLevel,
+          uFogColor,
+          uFogDensity
+        );
+        gl_FragColor = vec4(finalCol, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
 export function createPaintedWaterMaterial(
   brushTex: THREE.Texture,
   u: PaintUniforms,
@@ -680,6 +837,7 @@ export function createPaintedWaterMaterial(
       uTime: u.uTime,
       uWaterDeep: u.uWaterDeep,
       uWaterShallow: u.uWaterShallow,
+      uSkyZenith: u.uSkyZenith,
       uSkyHorizon: u.uSkyHorizon,
       uSunDir: u.uSunDir,
       uSunColor: u.uSunColor,
@@ -689,9 +847,12 @@ export function createPaintedWaterMaterial(
       uDaylight: u.uDaylight,
       uBridgeX: { value: 0.0 },
       uBridgeZ: { value: 45.0 },
+      uFallX: { value: 180.0 },
+      uFallZ: { value: -60.0 },
     },
     transparent: true,
     depthWrite: true,
+    side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       uniform float uTime;
       varying vec3 vWorldPos;
@@ -699,7 +860,10 @@ export function createPaintedWaterMaterial(
       void main() {
         vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        wp.y += sin(wp.x * 0.4 + uTime * 1.4) * 0.03 + cos(wp.z * 0.55 - uTime * 1.1) * 0.025;
+        float w1 = sin(wp.x * 0.45 + uTime * 1.55) * 0.038;
+        float w2 = cos(wp.z * 0.58 - uTime * 1.25) * 0.03;
+        float w3 = sin((wp.x + wp.z) * 0.9 - uTime * 2.1) * 0.015;
+        wp.y += w1 + w2 + w3;
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -709,6 +873,7 @@ export function createPaintedWaterMaterial(
       uniform float uTime;
       uniform vec3 uWaterDeep;
       uniform vec3 uWaterShallow;
+      uniform vec3 uSkyZenith;
       uniform vec3 uSkyHorizon;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
@@ -718,43 +883,133 @@ export function createPaintedWaterMaterial(
       uniform float uDaylight;
       uniform float uBridgeX;
       uniform float uBridgeZ;
+      uniform float uFallX;
+      uniform float uFallZ;
 
       varying vec3 vWorldPos;
       varying vec2 vUv;
 
       void main() {
-        // Short horizontal brush strokes flowing downstream!
-        vec2 uv1 = vUv * vec2(14.0, 2.2) - vec2(uTime * 0.24, 0.0);
-        vec2 uv2 = vUv * vec2(9.0, 3.6) - vec2(uTime * 0.16, 0.12);
+        // Multi-scale flowing water brush currents
+        vec2 uv1 = vUv * vec2(18.0, 2.8) - vec2(uTime * 0.28, 0.0);
+        vec2 uv2 = vUv * vec2(11.0, 4.4) - vec2(uTime * 0.17, 0.14);
+        vec2 uv3 = vWorldPos.xz * 0.09 + vec2(-uTime * 0.04, uTime * 0.03);
         vec3 b1 = texture2D(uBrushTex, uv1).rgb;
         vec3 b2 = texture2D(uBrushTex, uv2).rgb;
-        float stroke = b1.r * 0.6 + b2.g * 0.4;
+        vec3 b3 = texture2D(uBrushTex, uv3).rgb;
+        float stroke = b1.r * 0.45 + b2.g * 0.35 + b3.b * 0.2;
 
         float edgeDist = abs(vUv.y - 0.5) * 2.0;
-        vec3 col = mix(uWaterDeep, uWaterShallow, smoothstep(0.35, 0.96, edgeDist));
+        vec3 deepCol = uWaterDeep * (0.45 + uDaylight * 0.58);
+        vec3 shallowCol = uWaterShallow * (0.48 + uDaylight * 0.58);
+        vec3 col = mix(deepCol, shallowCol, smoothstep(0.24, 0.94, edgeDist));
 
-        // Reflected sky & stretched painterly sun ribbons
+        // Perturbed painterly surface normal for shimmering sky/moon/sun reflections
+        vec3 N = normalize(vec3((b1.r - b2.r) * 0.42, 1.0, (b2.g - b3.g) * 0.42));
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float fres = pow(1.0 - max(0.0, V.y), 2.5);
-        col = mix(col, uSkyHorizon * (0.45 + uDaylight * 0.55), fres * 0.48 + stroke * 0.12);
+        float fres = pow(clamp(1.0 - max(0.0, dot(V, N)), 0.0, 1.0), 2.1);
+        vec3 reflectSky = mix(uSkyHorizon, uSkyZenith, 0.22 + 0.42 * (1.0 - fres));
+        col = mix(col, reflectSky, clamp(fres * 0.72 + stroke * 0.16, 0.0, 0.82));
 
-        // Specular broken brush sparkles
-        vec3 H = normalize(uSunDir + V);
-        float glint = pow(max(0.0, H.y), 38.0) * smoothstep(0.45, 0.85, stroke);
-        col += uSunColor * glint * (0.8 + uSunIntensity * 0.7);
+        // Crisp sun/moon-path sparkles broken into painted glints
+        vec3 halfVec = normalize(uSunDir) + V;
+        float halfLen = length(halfVec);
+        vec3 H = halfLen > 0.001 ? halfVec / halfLen : N;
+        float glint = pow(max(0.0, dot(N, H)), 64.0) * smoothstep(0.38, 0.84, stroke);
+        float broadSheen = pow(max(0.0, dot(N, H)), 14.0) * 0.18;
+        col += uSunColor * (glint * 1.65 + broadSheen) * (0.42 + uSunIntensity * 0.85);
 
-        // Bank foam & pier disturbance near Stonebow Bridge
-        float bankFoam = smoothstep(0.76, 0.98, edgeDist) * smoothstep(0.35, 0.75, b1.r);
+        // Luminous shallow bank caustics & crisp shoreline foam
+        float caustics = smoothstep(0.54, 0.86, sin(vWorldPos.x * 1.6 + b1.r * 4.0 + uTime * 1.3) * cos(vWorldPos.z * 1.6 + b2.g * 4.0 - uTime * 1.0) * 0.5 + 0.5);
+        col += shallowCol * caustics * smoothstep(0.48, 0.92, edgeDist) * 0.34;
+
+        float bankFoam = smoothstep(0.72, 0.98, edgeDist) * smoothstep(0.28, 0.68, b1.r + 0.18);
         float bridgeDist = length(vWorldPos.xz - vec2(uBridgeX, uBridgeZ));
-        float pierFoam = (1.0 - smoothstep(2.0, 7.5, bridgeDist)) * smoothstep(0.35, 0.8, sin(bridgeDist * 3.0 - uTime * 2.8) * 0.5 + 0.5);
-        col = mix(col, vec3(0.92, 0.95, 0.97) * (0.35 + uDaylight * 0.65), clamp(bankFoam * 0.65 + pierFoam * 0.55, 0.0, 0.85));
+        float pierFoam = (1.0 - smoothstep(1.8, 8.5, bridgeDist)) * smoothstep(0.32, 0.82, sin(bridgeDist * 3.2 - uTime * 3.0) * 0.5 + 0.5);
+        float fallDist = length(vWorldPos.xz - vec2(uFallX, uFallZ));
+        float plungeFoam = (1.0 - smoothstep(3.0, 15.0, fallDist)) * smoothstep(0.22, 0.78, b2.r + sin(fallDist * 2.5 - uTime * 4.5) * 0.32);
+        vec3 foamColor = mix(vec3(0.58, 0.72, 0.86), vec3(0.96, 0.98, 1.0), 0.28 + uDaylight * 0.72);
+        col = mix(col, foamColor, clamp(bankFoam * 0.76 + pierFoam * 0.6 + plungeFoam * 0.92, 0.0, 0.94));
 
-        // Fog applied after shading
         float camDist = length(cameraPosition - vWorldPos);
-        float fogF = 1.0 - exp(-pow(camDist * uFogDensity, 1.65));
-        col = mix(col, uFogColor, clamp(fogF, 0.0, 0.96));
+        float fogF = 1.0 - exp(-pow(camDist * uFogDensity, 1.6));
+        col = mix(col, uFogColor, clamp(fogF, 0.0, 0.95));
 
-        gl_FragColor = vec4(col, 0.91);
+        float alpha = mix(0.92, 0.68, smoothstep(0.84, 1.0, edgeDist));
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+export function createWaterfallMaterial(
+  brushTex: THREE.Texture,
+  u: PaintUniforms,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uBrushTex: { value: brushTex },
+      uTime: u.uTime,
+      uWaterDeep: u.uWaterDeep,
+      uWaterShallow: u.uWaterShallow,
+      uSunColor: u.uSunColor,
+      uFogColor: u.uFogColor,
+      uFogDensity: u.uFogDensity,
+      uDaylight: u.uDaylight,
+    },
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        pos.z += sin(uv.y * 8.0 + uTime * 5.2 + pos.x * 0.6) * 0.22 * (1.0 - uv.y * 0.6);
+        vec4 wp = modelMatrix * vec4(pos, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uBrushTex;
+      uniform float uTime;
+      uniform vec3 uWaterDeep;
+      uniform vec3 uWaterShallow;
+      uniform vec3 uSunColor;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform float uDaylight;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+
+      void main() {
+        vec2 f1 = vec2(vUv.x * 2.2, vUv.y * 1.1 + uTime * 0.95);
+        vec2 f2 = vec2(vUv.x * 3.8 + 0.3, vUv.y * 1.8 + uTime * 1.45);
+        float s1 = texture2D(uBrushTex, f1).r;
+        float s2 = texture2D(uBrushTex, f2).g;
+        float rush = s1 * 0.6 + s2 * 0.4;
+
+        float edgeFade = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
+        float crestFoam = smoothstep(0.72, 0.98, vUv.y);
+        float baseMist = smoothstep(0.36, 0.0, vUv.y);
+
+        vec3 col = mix(uWaterDeep, uWaterShallow, 0.32 + rush * 0.62);
+        vec3 foam = mix(vec3(0.68, 0.82, 0.96), mix(vec3(0.94, 0.98, 1.0), uSunColor * 1.05, 0.2), uDaylight);
+        col = mix(col, foam, clamp(smoothstep(0.36, 0.78, rush) * 0.82 + crestFoam * 0.88 + baseMist * 0.9, 0.0, 0.98));
+        col *= 0.44 + uDaylight * 0.64;
+
+        float camDist = length(cameraPosition - vWorldPos);
+        float fogF = 1.0 - exp(-pow(camDist * uFogDensity, 1.55));
+        col = mix(col, uFogColor, clamp(fogF, 0.0, 0.95));
+
+        float alpha = edgeFade * clamp(0.72 + rush * 0.26 + crestFoam * 0.28, 0.0, 0.96);
+        gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -808,43 +1063,580 @@ export function createSkyAuroraMaterial(
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
 
-        // Soft painterly gradient sky with broad brush strokes
-        vec2 skyUV = vec2(atan(d.z, d.x) * 0.45 + uTime * 0.0025, h * 2.2);
-        vec3 cloudTex = texture2D(uBrushTex, skyUV).rgb;
-        vec3 sky = mix(uSkyHorizon, uSkyZenith, pow(h, 0.58));
+        // Seamless 360° sky gradient from horizon up to zenith (soft below-horizon mist fade)
+        vec3 sky = mix(uSkyHorizon, uSkyZenith, pow(max(h, 0.0001), 0.56));
+        float below = smoothstep(0.0, -0.28, d.y);
+        sky = mix(sky, mix(uSkyHorizon, uSkyZenith * 0.45, 0.35), below);
 
-        // Layered painted clouds
-        float cloudMask = smoothstep(0.45, 0.84, cloudTex.r * 0.72 + cloudTex.g * 0.28) * smoothstep(0.02, 0.28, h) * (1.0 - smoothstep(0.58, 0.92, h));
-        vec3 cloudColor = mix(uSkyHorizon * 1.12, uSunColor, 0.25 + 0.35 * max(0.0, dot(d, uSunDir)));
-        sky = mix(sky, cloudColor, cloudMask * (0.28 + uDaylight * 0.32));
+        // Seamless dome-planar painted cloud layers (zero atan seam, zero zenith pole pinch!)
+        vec2 cUV1 = d.xz / (h + 0.54) * 0.48 + vec2(uTime * 0.0055, uTime * 0.0018);
+        vec2 cUV2 = d.xz / (h + 0.38) * 0.92 - vec2(uTime * 0.0032, -uTime * 0.0041);
+        vec3 cloud1 = texture2D(uBrushTex, cUV1).rgb;
+        vec3 cloud2 = texture2D(uBrushTex, cUV2).rgb;
+        float cloudNoise = (cloud1.r * 0.58 + cloud1.g * 0.22) * 0.65 + (cloud2.r * 0.62 + cloud2.g * 0.38) * 0.35;
+        float cloudMask = smoothstep(0.42, 0.80, cloudNoise) * smoothstep(0.02, 0.22, h);
+        vec3 cloudColor = mix(uSkyHorizon * 1.15, uSunColor, 0.26 + 0.38 * max(0.0, dot(d, normalize(uSunDir))));
+        sky = mix(sky, cloudColor, cloudMask * (0.28 + uDaylight * 0.38));
 
-        // Sun glow disk
-        float sunDot = max(0.0, dot(d, normalize(uSunDir)));
+        // Sun glow halo & crisp painted disk
+        vec3 sunN = normalize(uSunDir);
+        float sunDot = max(0.0, dot(d, sunN));
         float sunHalo = pow(sunDot, 10.0) * 0.38 + pow(sunDot, 180.0) * 1.4;
         sky += uSunColor * sunHalo * (0.22 + uDaylight * 0.95);
 
-        // Crisp stars on clear dark nights
-        float nightMask = smoothstep(0.32, 0.02, uDaylight);
-        if (nightMask > 0.01 && h > 0.05) {
-          vec2 sg = floor(d.xz / (h + 0.22) * 85.0);
-          float star = smoothstep(0.992, 0.999, hash21(sg));
-          float twinkle = 0.75 + 0.25 * sin(uTime * 2.5 + sg.x * 7.3 + sg.y * 5.1);
-          sky += vec3(0.92, 0.95, 1.0) * star * twinkle * nightMask * smoothstep(0.05, 0.25, h);
+        // Night sky: soft painted moon, subtle Milky Way arch & crisp twinkling stars over full upper dome
+        float nightMask = smoothstep(0.36, 0.02, uDaylight);
+        if (nightMask > 0.01 && h > 0.02) {
+          // Subtle diagonal Milky Way wash overhead
+          float mwBand = exp(-pow((d.x * 0.68 + d.z * 0.52 - d.y * 0.14) * 2.8, 2.0));
+          float mwDetail = 0.65 + 0.35 * texture2D(uBrushTex, d.xz / (h + 0.6) * 0.8).r;
+          sky += vec3(0.14, 0.19, 0.34) * mwBand * mwDetail * nightMask * smoothstep(0.08, 0.45, h);
+
+          // Luminous moon opposite the sun
+          vec3 moonDir = normalize(-sunN * vec3(1.0, 0.72, 1.0) + vec3(0.0, 0.22, 0.0));
+          float moonDot = max(0.0, dot(d, moonDir));
+          float moonHalo = pow(moonDot, 16.0) * 0.22 + pow(moonDot, 90.0) * 0.32;
+          float moonDisk = smoothstep(0.9986, 0.9993, moonDot);
+          sky += vec3(0.76, 0.86, 1.0) * moonHalo * nightMask;
+          sky = mix(sky, vec3(0.98, 0.96, 0.88), moonDisk * nightMask * 0.96);
+
+          // Crisp varied-magnitude twinkling stars up to the zenith
+          vec2 stCoord = d.xz / (h + 0.28) * 95.0;
+          vec2 sg = floor(stCoord);
+          vec2 sf = fract(stCoord) - 0.5;
+          float rnd = hash21(sg);
+          float star = smoothstep(0.991, 0.999, rnd) * smoothstep(0.34, 0.04, length(sf));
+          float twinkle = 0.7 + 0.3 * sin(uTime * 2.2 + sg.x * 7.3 + sg.y * 5.1);
+          vec3 starCol = mix(vec3(0.82, 0.9, 1.0), vec3(1.0, 0.94, 0.8), fract(rnd * 17.3));
+          sky += starCol * star * twinkle * nightMask * 1.8 * smoothstep(0.04, 0.22, h);
         }
 
-        // Winter vertical green/teal/violet aurora curtains over the northern ridge!
-        if (uAuroraIntensity > 0.01 && h > 0.03) {
-          float north = smoothstep(0.25, -0.55, d.z);
-          float wave1 = sin(d.x * 6.0 + uTime * 0.22 + sin(d.z * 3.0 - uTime * 0.14) * 1.4);
-          float curtain = smoothstep(-0.15, 0.85, wave1) * smoothstep(0.06, 0.28, h) * (1.0 - smoothstep(0.36, 0.88, h));
-          float streaks = 0.55 + 0.45 * sin(d.x * 38.0 + uTime * 0.4 + h * 4.0);
-          vec3 aGreen = vec3(0.22, 0.92, 0.62);
-          vec3 aViolet = vec3(0.45, 0.36, 0.92);
-          vec3 aCol = mix(aGreen, aViolet, smoothstep(0.18, 0.62, h));
-          sky += aCol * curtain * streaks * (0.45 + 0.55 * north) * uAuroraIntensity * 0.85;
+        // Smooth curved aurora ribbons arching overhead (zero clipping edges)
+        if (uAuroraIntensity > 0.01 && h > 0.04) {
+          float north = smoothstep(0.55, -0.45, d.z);
+          float wave1 = sin(d.x * 4.8 + uTime * 0.18 + sin(d.z * 2.6 - uTime * 0.12) * 1.3);
+          float wave2 = sin(d.x * 7.2 - uTime * 0.14 + d.z * 2.0);
+          float vFade = smoothstep(0.08, 0.28, h) * (1.0 - smoothstep(0.45, 0.92, h));
+          float curtain = (smoothstep(-0.2, 0.82, wave1) * 0.7 + smoothstep(0.1, 0.9, wave2) * 0.35) * vFade;
+          float streaks = 0.62 + 0.38 * sin(d.x * 32.0 + uTime * 0.32 + h * 5.0);
+          vec3 aGreen = vec3(0.18, 0.88, 0.62);
+          vec3 aViolet = vec3(0.42, 0.34, 0.88);
+          vec3 aCol = mix(aGreen, aViolet, smoothstep(0.2, 0.68, h));
+          sky += aCol * curtain * streaks * (0.35 + 0.65 * north) * uAuroraIntensity * 0.78;
         }
 
         gl_FragColor = vec4(sky, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Pure Nature 2-inspired cool faceted granite boulders & cliff walls
+ * with thick velvety emerald moss capping upward-facing ledges (and snow in winter!).
+ */
+export function createMossyStoneMaterial(
+  brushTex: THREE.Texture,
+  u: PaintUniforms,
+  opts?: { tint?: THREE.ColorRepresentation; mossAmount?: number; scale?: number },
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(opts?.tint ?? 0x7b8999) },
+      uBrushTex: { value: brushTex },
+      uBrushScale: { value: opts?.scale ?? 0.28 },
+      uMossAmount: { value: opts?.mossAmount ?? 1.0 },
+      uSunDir: u.uSunDir,
+      uSunColor: u.uSunColor,
+      uSunIntensity: u.uSunIntensity,
+      uAmbientColor: u.uAmbientColor,
+      uShadowTint: u.uShadowTint,
+      uFogColor: u.uFogColor,
+      uFogDensity: u.uFogDensity,
+      uLanternPos: u.uLanternPos,
+      uLanternLevel: u.uLanternLevel,
+      uSnowFactor: u.uSnowFactor,
+      uGrassMid: u.uGrassMid,
+      uGrassDark: u.uGrassDark,
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vNormal;
+      void main() {
+        vec4 wp = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          wp = instanceMatrix * wp;
+        #endif
+        wp = modelMatrix * wp;
+        vWorldPos = wp.xyz;
+        vec3 n = normal;
+        #ifdef USE_INSTANCING
+          n = mat3(instanceMatrix) * n;
+        #endif
+        vNormal = normalize(mat3(modelMatrix) * n);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform sampler2D uBrushTex;
+      uniform float uBrushScale;
+      uniform float uMossAmount;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunIntensity;
+      uniform vec3 uAmbientColor;
+      uniform vec3 uShadowTint;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform vec3 uLanternPos;
+      uniform float uLanternLevel;
+      uniform float uSnowFactor;
+      uniform vec3 uGrassMid;
+      uniform vec3 uGrassDark;
+
+      varying vec3 vWorldPos;
+      varying vec3 vNormal;
+
+      ${PAINTERLY_LIGHT_CHUNK}
+
+      void main() {
+        vec3 N = normalize(vNormal);
+        vec3 sp = vWorldPos * uBrushScale;
+        vec3 an = abs(N);
+        vec3 bl = an / max(0.0001, an.x + an.y + an.z);
+        vec3 bx = texture2D(uBrushTex, sp.zy).rgb;
+        vec3 by = texture2D(uBrushTex, sp.xz).rgb;
+        vec3 bz = texture2D(uBrushTex, sp.xy).rgb;
+        vec3 brush = bx * bl.x + by * bl.y + bz * bl.z;
+
+        // Crisp layered granite facets & horizontal rock strata
+        float strata = sin(vWorldPos.y * 0.95 + brush.r * 2.2) * 0.5 + 0.5;
+        vec3 darkGranite = uColor * 0.52 * vec3(0.9, 0.95, 1.06);
+        vec3 lightGranite = uColor * 1.18 * vec3(0.98, 1.0, 1.03);
+        vec3 albedo = mix(darkGranite, lightGranite, smoothstep(0.18, 0.85, brush.r * 0.55 + strata * 0.35 + brush.b * 0.2));
+
+        // Subtle moisture darkening near shoreline/water
+        float wetMask = smoothstep(2.4, 0.4, vWorldPos.y);
+        albedo *= 1.0 - wetMask * 0.28;
+
+        // Thick velvety emerald moss carpet capping upward-facing boulder ledges!
+        float mossUp = smoothstep(0.46, 0.72, N.y + (brush.g - 0.5) * 0.22);
+        float mossKeep = mossUp * uMossAmount * (1.0 - smoothstep(0.5, 0.95, uSnowFactor) * 0.8);
+        vec3 mossCol = mix(uGrassDark * 0.92, uGrassMid * 1.06, brush.r * 0.7 + 0.2);
+        albedo = mix(albedo, mossCol, mossKeep * 0.94);
+
+        // Winter snow cap on upward ledges
+        if (uSnowFactor > 0.02) {
+          float sAmt = uSnowFactor * smoothstep(0.44, 0.78, N.y + (brush.b - 0.5) * 0.2);
+          vec3 snowCol = mix(vec3(0.76, 0.85, 0.93), vec3(0.96, 0.98, 1.0), brush.b);
+          albedo = mix(albedo, snowCol, clamp(sAmt * 0.95, 0.0, 0.96));
+        }
+
+        vec3 col = applyPainterlyLight(
+          albedo, N, vWorldPos, brush.b,
+          uSunDir, uSunColor, uSunIntensity, uAmbientColor, uShadowTint,
+          uLanternPos, uLanternLevel, uFogColor, uFogDensity
+        );
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Towering craggy snow-capped alpine mountain ring shader with bold facet contrast,
+ * blue-grey slate shadows, sunlit snow ridges, and crisp cobalt aerial perspective.
+ */
+export function createAlpineMountainMaterial(
+  brushTex: THREE.Texture,
+  u: PaintUniforms,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uBrushTex: { value: brushTex },
+      uSunDir: u.uSunDir,
+      uSunColor: u.uSunColor,
+      uSunIntensity: u.uSunIntensity,
+      uAmbientColor: u.uAmbientColor,
+      uShadowTint: u.uShadowTint,
+      uFogColor: u.uFogColor,
+      uSkyHorizon: u.uSkyHorizon,
+      uDaylight: u.uDaylight,
+      uSnowFactor: u.uSnowFactor,
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vNormal;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uBrushTex;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunIntensity;
+      uniform vec3 uAmbientColor;
+      uniform vec3 uShadowTint;
+      uniform vec3 uFogColor;
+      uniform vec3 uSkyHorizon;
+      uniform float uDaylight;
+      uniform float uSnowFactor;
+
+      varying vec3 vWorldPos;
+      varying vec3 vNormal;
+
+      void main() {
+        vec3 N = normalize(vNormal);
+        float slope = 1.0 - max(0.0, N.y);
+        float h = vWorldPos.y;
+        vec3 br = texture2D(uBrushTex, vWorldPos.xz * 0.012 + vec2(h * 0.008)).rgb;
+
+        // Cool alpine granite rock base with subtle vertical strata
+        float strata = sin(h * 0.14 + br.r * 3.0) * 0.5 + 0.5;
+        vec3 rockShadow = vec3(0.28, 0.36, 0.49);
+        vec3 rockLight = vec3(0.58, 0.65, 0.74);
+        vec3 albedo = mix(rockShadow, rockLight, strata * 0.45 + br.g * 0.45);
+
+        // Deep evergreen alpine forest skirt around lower mountain slopes
+        float forestLine = smoothstep(52.0, 14.0, h + (br.r - 0.5) * 16.0) * smoothstep(0.68, 0.28, slope);
+        albedo = mix(albedo, vec3(0.11, 0.25, 0.18), forestLine * (1.0 - uSnowFactor * 0.75) * 0.85);
+
+        // Crisp luminous snow caps clinging to high elevations & gentler ridges/ledges
+        float snowLineH = mix(72.0, 16.0, uSnowFactor);
+        float snowAlt = smoothstep(snowLineH - 18.0, snowLineH + 34.0, h + (br.r - 0.5) * 26.0);
+        float snowSlope = smoothstep(0.68, 0.24, slope);
+        float snowAmt = clamp(snowAlt * snowSlope * 1.18 + smoothstep(snowLineH + 40.0, snowLineH + 85.0, h) * 0.65, 0.0, 1.0);
+        vec3 snowCol = mix(vec3(0.66, 0.78, 0.92), vec3(0.96, 0.98, 1.0), smoothstep(0.08, 0.68, max(0.0, dot(N, uSunDir))));
+        albedo = mix(albedo, snowCol, snowAmt);
+
+        // Crisp directional lighting emphasizing alpine ridges
+        float ndl = dot(N, uSunDir);
+        float nightDark = clamp(uSunIntensity * 1.15, 0.18, 1.0);
+        vec3 shadowCol = albedo * mix(uShadowTint * 0.75, vec3(0.32, 0.44, 0.64), 0.52) * (0.42 + 0.58 * nightDark);
+        vec3 litCol = albedo * mix(uAmbientColor, uSunColor * (0.72 + uSunIntensity * 0.58), 0.78);
+        vec3 col = mix(shadowCol, litCol, smoothstep(-0.22, 0.42, ndl));
+
+        // Soft aerial perspective haze melting distant peaks naturally into sky & aurora
+        float dist = length(cameraPosition - vWorldPos);
+        float haze = clamp(smoothstep(260.0, 920.0, dist) * mix(0.62, 0.46, smoothstep(35.0, 210.0, h)), 0.0, 0.72);
+        vec3 hazeTint = mix(uFogColor, mix(uSkyHorizon, vec3(0.34, 0.54, 0.80), 0.36), uDaylight * 0.65);
+        col = mix(col, hazeTint, haze);
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Instanced whorled evergreen conifer needle bough material (drooping pine/spruce tiers).
+ */
+export function createPineBoughMaterial(
+  boughTex: THREE.Texture,
+  u: PaintUniforms,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTex: { value: boughTex },
+      uTime: u.uTime,
+      uWindDir: u.uWindDir,
+      uWindStrength: u.uWindStrength,
+      uSunDir: u.uSunDir,
+      uSunColor: u.uSunColor,
+      uSunIntensity: u.uSunIntensity,
+      uAmbientColor: u.uAmbientColor,
+      uShadowTint: u.uShadowTint,
+      uFogColor: u.uFogColor,
+      uFogDensity: u.uFogDensity,
+      uLanternPos: u.uLanternPos,
+      uLanternLevel: u.uLanternLevel,
+      uSnowFactor: u.uSnowFactor,
+    },
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec2 uWindDir;
+      uniform float uWindStrength;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormal;
+      varying vec3 vColor;
+      void main() {
+        vUv = uv;
+        #ifdef USE_INSTANCING_COLOR
+          vColor = instanceColor;
+        #else
+          vColor = vec3(0.11, 0.31, 0.22);
+        #endif
+        vec4 origin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float sway = sin(uTime * 1.45 + origin.x * 0.16 + origin.z * 0.14) * 0.09 * uWindStrength * uv.y;
+        vec3 pos = position;
+        pos.x += uWindDir.x * sway;
+        pos.z += uWindDir.y * sway;
+        vec4 wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);
+        vWorldPos = wp.xyz;
+        vec3 rawN = mat3(modelMatrix) * mat3(instanceMatrix) * normal;
+        vNormal = normalize(mix(rawN, vec3(0.0, 1.0, 0.0), 0.38));
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uTex;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunIntensity;
+      uniform vec3 uAmbientColor;
+      uniform vec3 uShadowTint;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform vec3 uLanternPos;
+      uniform float uLanternLevel;
+      uniform float uSnowFactor;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormal;
+      varying vec3 vColor;
+
+      ${PAINTERLY_LIGHT_CHUNK}
+
+      void main() {
+        vec3 t = texture2D(uTex, vUv).rgb;
+        if (t.r < 0.35) discard;
+
+        // Deep cool inner shadow transitioning to vibrant sunlit evergreen tips!
+        vec3 albedo = vColor * mix(0.55, 1.24, t.g * 0.72 + vUv.y * 0.28);
+        if (uSnowFactor > 0.04) {
+          float sAmt = uSnowFactor * smoothstep(0.32, 0.85, t.b * 0.75 + vUv.y * 0.35);
+          albedo = mix(albedo, vec3(0.86, 0.92, 0.97), clamp(sAmt * 0.9, 0.0, 0.92));
+        }
+
+        vec3 col = applyPainterlyLight(
+          albedo, normalize(vNormal), vWorldPos, t.b,
+          uSunDir, uSunColor, uSunIntensity, uAmbientColor, uShadowTint,
+          uLanternPos, uLanternLevel, uFogColor, uFogDensity
+        );
+        // Subtle sunlit needle backlight glow
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float trans = pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 3.0) * vUv.y;
+        col += albedo * uSunColor * trans * 0.24 * uSunIntensity;
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Tall alpine lupine wildflower spike shader (pink/lavender/violet blossoms on emerald stems & leaves).
+ */
+export function createLupineMaterial(
+  lupineTex: THREE.Texture,
+  u: PaintUniforms,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTex: { value: lupineTex },
+      uTime: u.uTime,
+      uWindDir: u.uWindDir,
+      uWindStrength: u.uWindStrength,
+      uSunDir: u.uSunDir,
+      uSunColor: u.uSunColor,
+      uSunIntensity: u.uSunIntensity,
+      uAmbientColor: u.uAmbientColor,
+      uShadowTint: u.uShadowTint,
+      uFogColor: u.uFogColor,
+      uFogDensity: u.uFogDensity,
+      uLanternPos: u.uLanternPos,
+      uLanternLevel: u.uLanternLevel,
+      uSnowFactor: u.uSnowFactor,
+    },
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec2 uWindDir;
+      uniform float uWindStrength;
+      uniform float uSnowFactor;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vBloomColor;
+      varying float vFade;
+      void main() {
+        vec4 origin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float d = length(cameraPosition - origin.xyz);
+        vFade = (1.0 - smoothstep(65.0, 128.0, d)) * (1.0 - smoothstep(0.28, 0.42, uSnowFactor));
+        if (vFade < 0.05) {
+          vUv = uv;
+          vBloomColor = vec3(0.0);
+          vWorldPos = vec3(0.0);
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+        vUv = uv;
+        #ifdef USE_INSTANCING_COLOR
+          vBloomColor = instanceColor;
+        #else
+          vBloomColor = vec3(0.84, 0.62, 0.92);
+        #endif
+        float sway = sin(uTime * 1.9 + origin.x * 0.23 + origin.z * 0.19) * 0.12 * uWindStrength * (uv.y * uv.y);
+        vec3 pos = position * vFade;
+        pos.x += uWindDir.x * sway;
+        pos.z += uWindDir.y * sway;
+        vec4 wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uTex;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunIntensity;
+      uniform vec3 uAmbientColor;
+      uniform vec3 uShadowTint;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform vec3 uLanternPos;
+      uniform float uLanternLevel;
+      uniform float uSnowFactor;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vBloomColor;
+      varying float vFade;
+
+      ${PAINTERLY_LIGHT_CHUNK}
+
+      void main() {
+        if (vFade < 0.05) discard;
+        vec3 t = texture2D(uTex, vUv).rgb;
+        float alpha = max(t.r, t.g);
+        if (alpha < 0.35) discard;
+
+        // Emerald stem/base leaves vs bright pastel pink/lavender/violet blossom florets!
+        vec3 leafCol = vec3(0.14, 0.42, 0.20) * (0.72 + t.b * 0.55);
+        vec3 bloomCol = vBloomColor * (0.78 + t.b * 0.45);
+        vec3 albedo = mix(leafCol, bloomCol, smoothstep(0.2, 0.7, t.r));
+
+        vec3 col = applyPainterlyLight(
+          albedo, vec3(0.0, 1.0, 0.0), vWorldPos, t.b,
+          uSunDir, uSunColor, uSunIntensity, uAmbientColor, uShadowTint,
+          uLanternPos, uLanternLevel, uFogColor, uFogDensity
+        );
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Arched emerald alpine fern clump material (tucked under pine groves, boulders & cliffs).
+ */
+export function createFernMaterial(
+  fernTex: THREE.Texture,
+  u: PaintUniforms,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTex: { value: fernTex },
+      uTime: u.uTime,
+      uWindDir: u.uWindDir,
+      uWindStrength: u.uWindStrength,
+      uSunDir: u.uSunDir,
+      uSunColor: u.uSunColor,
+      uSunIntensity: u.uSunIntensity,
+      uAmbientColor: u.uAmbientColor,
+      uShadowTint: u.uShadowTint,
+      uFogColor: u.uFogColor,
+      uFogDensity: u.uFogDensity,
+      uLanternPos: u.uLanternPos,
+      uLanternLevel: u.uLanternLevel,
+      uSnowFactor: u.uSnowFactor,
+    },
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec2 uWindDir;
+      uniform float uWindStrength;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vColor;
+      varying float vFade;
+      void main() {
+        vec4 origin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float d = length(cameraPosition - origin.xyz);
+        vFade = 1.0 - smoothstep(68.0, 134.0, d);
+        if (vFade < 0.05) {
+          vUv = uv;
+          vColor = vec3(0.0);
+          vWorldPos = vec3(0.0);
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+        vUv = uv;
+        #ifdef USE_INSTANCING_COLOR
+          vColor = instanceColor;
+        #else
+          vColor = vec3(0.16, 0.48, 0.22);
+        #endif
+        float sway = sin(uTime * 1.6 + origin.x * 0.18 + origin.z * 0.22) * 0.09 * uWindStrength * (uv.y * uv.y);
+        vec3 pos = position * vFade;
+        pos.x += uWindDir.x * sway;
+        pos.z += uWindDir.y * sway;
+        vec4 wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uTex;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunIntensity;
+      uniform vec3 uAmbientColor;
+      uniform vec3 uShadowTint;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform vec3 uLanternPos;
+      uniform float uLanternLevel;
+      uniform float uSnowFactor;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vColor;
+      varying float vFade;
+
+      ${PAINTERLY_LIGHT_CHUNK}
+
+      void main() {
+        if (vFade < 0.05) discard;
+        vec3 t = texture2D(uTex, vUv).rgb;
+        if (t.r < 0.35) discard;
+        vec3 albedo = vColor * mix(0.62, 1.24, t.g * 0.72 + vUv.y * 0.28);
+        if (uSnowFactor > 0.08) {
+          albedo = mix(albedo, vec3(0.84, 0.91, 0.96), clamp(uSnowFactor * 0.85, 0.0, 0.9));
+        }
+        vec3 col = applyPainterlyLight(
+          albedo, vec3(0.0, 1.0, 0.0), vWorldPos, t.b,
+          uSunDir, uSunColor, uSunIntensity, uAmbientColor, uShadowTint,
+          uLanternPos, uLanternLevel, uFogColor, uFogDensity
+        );
+        gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

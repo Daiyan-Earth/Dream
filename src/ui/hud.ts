@@ -19,6 +19,47 @@ function headingToLabel(deg: number): string {
   return COMPASS_LABELS[idx];
 }
 
+interface DynamicBindings {
+  previewBanner?: HTMLElement;
+  previewText?: HTMLElement;
+  shareErrorBanner?: HTMLElement;
+  entryMeta?: HTMLElement;
+  entryWarning?: HTMLElement;
+  compass?: HTMLElement;
+  landmarkBanner?: HTMLElement;
+  landmarkTitle?: HTMLElement;
+  landmarkSub?: HTMLElement;
+  prompt?: HTMLElement;
+  touchSitBtn?: HTMLButtonElement;
+  touchMountBtn?: HTMLButtonElement;
+  touchBellBtn?: HTMLButtonElement;
+  // Pause modal tab dynamic bindings
+  seasonBtns?: Map<Season, HTMLButtonElement>;
+  weatherBtns?: Map<Weather, HTMLButtonElement>;
+  hourVal?: HTMLElement;
+  hourSlider?: HTMLInputElement;
+  clockBtn?: HTMLButtonElement;
+  auroraBtn?: HTMLButtonElement;
+  presetBtns?: Map<string, HTMLButtonElement>;
+  volMasterVal?: HTMLElement;
+  volMasterSlider?: HTMLInputElement;
+  volAmbVal?: HTMLElement;
+  volAmbSlider?: HTMLInputElement;
+  volFxVal?: HTMLElement;
+  volFxSlider?: HTMLInputElement;
+  muteBtn?: HTMLButtonElement;
+  qualityBtns?: Map<QualityPreset, HTMLButtonElement>;
+  sensVal?: HTMLElement;
+  sensSlider?: HTMLInputElement;
+  invertYBtn?: HTMLButtonElement;
+  reducedMotionBtn?: HTMLButtonElement;
+  compassToggleBtn?: HTMLButtonElement;
+  runToggleBtn?: HTMLButtonElement;
+  perfText?: HTMLElement;
+  shareUrlInput?: HTMLInputElement;
+  shareCopyMsg?: HTMLElement;
+}
+
 export class PaintedValleyHud {
   private root: HTMLElement;
   private engine: PaintedValleyEngine;
@@ -27,6 +68,9 @@ export class PaintedValleyHud {
   private shareCopiedMsg = '';
   private seedInputVal = '';
   private shareError: string | null;
+  private viewKey = '';
+  private bind: DynamicBindings = {};
+  private lastShareUrl = '';
 
   constructor(root: HTMLElement, engine: PaintedValleyEngine, shareError: string | null = null) {
     this.root = root;
@@ -37,151 +81,183 @@ export class PaintedValleyHud {
 
   render(snap: HudSnapshot) {
     this.lastSnap = snap;
-    const settings = this.engine.getSettings();
+    const mode =
+      snap.entered && snap.uiHidden && !snap.paused
+        ? 'hidden'
+        : !snap.entered
+          ? 'entry'
+          : !snap.paused
+            ? 'playing'
+            : `paused:${this.activeTab}`;
 
-    // Hidden UI mode (press H or Hide button) — only show tiny corner restore trigger
-    if (snap.entered && snap.uiHidden && !snap.paused) {
+    const showErr = Boolean(this.shareError && !snap.entered);
+    const hasBackup = snap.isPreview && this.engine.hasBackupSave();
+    const nextKey = `${mode}|err:${showErr ? 1 : 0}|prev:${snap.isPreview ? 1 : 0}|bk:${hasBackup ? 1 : 0}`;
+
+    // Only rebuild DOM when view/tab/banner structure changes; otherwise patch in place!
+    if (nextKey !== this.viewKey) {
+      this.viewKey = nextKey;
+      this.bind = {};
       this.root.innerHTML = '';
-      const restore = document.createElement('button');
-      restore.className = 'pv-hud-btn pv-restore-ui';
-      restore.textContent = 'Show UI (H)';
-      restore.addEventListener('click', () => this.engine.toggleUiHidden());
-      this.root.appendChild(restore);
-      return;
-    }
 
-    this.root.innerHTML = '';
-
-    // Shared link error notice
-    if (this.shareError && !snap.entered) {
-      const warn = document.createElement('div');
-      warn.className = 'pv-preview-banner';
-      warn.innerHTML = `<span>${this.escape(this.shareError)}</span>`;
-      const dismiss = this.makeBtn('Dismiss', () => {
-        this.shareError = null;
-        if (this.lastSnap) this.render(this.lastSnap);
-      });
-      warn.appendChild(dismiss);
-      this.root.appendChild(warn);
-    }
-
-    // Shared link preview banner (non-destructive)
-    if (snap.isPreview) {
-      const banner = document.createElement('div');
-      banner.className = 'pv-preview-banner';
-      const label = document.createElement('span');
-      label.textContent = `Previewing valley ${snap.seed} · ${capitalize(snap.season)} ${formatClockTime(snap.hour)}`;
-      banner.appendChild(label);
-      banner.appendChild(
-        this.makeBtn('Keep this valley', () => this.engine.keepPreviewValley(), 'pv-btn pv-btn-primary'),
-      );
-      if (this.engine.hasBackupSave()) {
-        banner.appendChild(this.makeBtn('Return to my save', () => this.engine.returnToSavedValley()));
-      }
-      this.root.appendChild(banner);
-    }
-
-    // 1. Opening screen straight over the live animated valley
-    if (!snap.entered) {
-      const wrap = document.createElement('div');
-      wrap.className = 'pv-entry-wrap';
-
-      const card = document.createElement('div');
-      card.className = 'pv-entry-card';
-
-      const h1 = document.createElement('h1');
-      h1.className = 'pv-title';
-      h1.textContent = 'Painted Valley';
-      card.appendChild(h1);
-
-      const sub = document.createElement('p');
-      sub.className = 'pv-subtitle';
-      sub.textContent = 'Ride through a living oil painting and find somewhere worth stopping.';
-      card.appendChild(sub);
-
-      const meta = document.createElement('div');
-      meta.className = 'pv-entry-meta';
-      meta.textContent = `Valley ${snap.seed} · ${capitalize(snap.season)} · ${formatClockTime(snap.hour)}`;
-      card.appendChild(meta);
-
-      const row = document.createElement('div');
-      row.className = 'pv-btn-row';
-      row.appendChild(
-        this.makeBtn('Enter valley', () => this.engine.enterValley(), 'pv-btn pv-btn-primary'),
-      );
-      card.appendChild(row);
-
-      if (snap.storageWarning) {
-        const w = document.createElement('p');
-        w.className = 'pv-warning';
-        w.textContent = snap.storageWarning;
-        card.appendChild(w);
+      if (mode === 'hidden') {
+        const restore = document.createElement('button');
+        restore.className = 'pv-hud-btn pv-restore-ui';
+        restore.textContent = 'Show UI (H)';
+        restore.addEventListener('click', () => this.engine.toggleUiHidden());
+        this.root.appendChild(restore);
+        return;
       }
 
-      wrap.appendChild(card);
-      this.root.appendChild(wrap);
-      return;
+      if (showErr) {
+        this.mountShareError();
+      }
+      if (snap.isPreview) {
+        this.mountPreviewBanner(hasBackup);
+      }
+
+      if (mode === 'entry') {
+        this.mountEntry(snap);
+      } else if (mode === 'playing') {
+        this.mountPlaying();
+      } else {
+        this.mountPauseModal(snap);
+      }
     }
 
-    // 2. Minimal In-Play HUD
-    if (!snap.paused) {
-      const topbar = document.createElement('div');
-      topbar.className = 'pv-topbar';
-
-      const leftGroup = document.createElement('div');
-      if (settings.showCompass) {
-        const compass = document.createElement('div');
-        compass.className = 'pv-compass';
-        compass.textContent = `${headingToLabel(snap.headingDeg)} · ${capitalize(snap.season)} · ${formatClockTime(snap.hour)}`;
-        leftGroup.appendChild(compass);
-      }
-      topbar.appendChild(leftGroup);
-
-      const actions = document.createElement('div');
-      actions.className = 'pv-hud-actions';
-
-      const hideBtn = document.createElement('button');
-      hideBtn.className = 'pv-hud-btn';
-      hideBtn.textContent = 'Hide UI';
-      hideBtn.title = 'Press H to toggle interface';
-      hideBtn.addEventListener('click', () => this.engine.toggleUiHidden());
-
-      const menuBtn = document.createElement('button');
-      menuBtn.className = 'pv-hud-btn';
-      menuBtn.textContent = 'Menu';
-      menuBtn.title = 'Press Esc to pause and adjust settings';
-      menuBtn.addEventListener('click', () => this.engine.setPaused(true));
-
-      actions.appendChild(hideBtn);
-      actions.appendChild(menuBtn);
-      topbar.appendChild(actions);
-      this.root.appendChild(topbar);
-
-      // Brief fading landmark arrival banner
-      if (snap.landmarkName) {
-        const lm = document.createElement('div');
-        lm.className = 'pv-landmark-banner';
-        lm.innerHTML = `<h2 class="pv-landmark-title">${this.escape(snap.landmarkName)}</h2><p class="pv-landmark-sub">${this.escape(snap.landmarkSubtitle ?? '')}</p>`;
-        this.root.appendChild(lm);
-      }
-
-      // Context action prompt (only when near a seat, bike, or riding!)
-      if (snap.contextPrompt) {
-        const prompt = document.createElement('div');
-        prompt.className = 'pv-prompt';
-        prompt.textContent = snap.contextPrompt;
-        this.root.appendChild(prompt);
-      }
-
-      this.mountTouchControls(snap);
-      return;
+    if (mode !== 'hidden') {
+      this.patchDynamic(snap);
     }
-
-    // 3. Pause Menu Modal
-    this.mountPauseModal(snap);
   }
 
-  private mountTouchControls(snap: HudSnapshot) {
+  private mountShareError() {
+    const warn = document.createElement('div');
+    warn.className = 'pv-preview-banner';
+    const text = document.createElement('span');
+    text.textContent = this.shareError ?? '';
+    warn.appendChild(text);
+    warn.appendChild(
+      this.makeBtn('Dismiss', () => {
+        this.shareError = null;
+        if (this.lastSnap) this.render(this.lastSnap);
+      }),
+    );
+    this.root.appendChild(warn);
+    this.bind.shareErrorBanner = warn;
+  }
+
+  private mountPreviewBanner(hasBackup: boolean) {
+    const banner = document.createElement('div');
+    banner.className = 'pv-preview-banner';
+    const label = document.createElement('span');
+    banner.appendChild(label);
+    banner.appendChild(
+      this.makeBtn('Keep this valley', () => this.engine.keepPreviewValley(), 'pv-btn pv-btn-primary'),
+    );
+    if (hasBackup) {
+      banner.appendChild(this.makeBtn('Return to my save', () => this.engine.returnToSavedValley()));
+    }
+    this.root.appendChild(banner);
+    this.bind.previewBanner = banner;
+    this.bind.previewText = label;
+  }
+
+  private mountEntry(snap: HudSnapshot) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pv-entry-wrap';
+
+    const card = document.createElement('div');
+    card.className = 'pv-entry-card';
+
+    const h1 = document.createElement('h1');
+    h1.className = 'pv-title';
+    h1.textContent = 'Painted Valley';
+    card.appendChild(h1);
+
+    const sub = document.createElement('p');
+    sub.className = 'pv-subtitle';
+    sub.textContent = 'Ride through a living oil painting and find somewhere worth stopping.';
+    card.appendChild(sub);
+
+    const meta = document.createElement('div');
+    meta.className = 'pv-entry-meta';
+    card.appendChild(meta);
+    this.bind.entryMeta = meta;
+
+    const row = document.createElement('div');
+    row.className = 'pv-btn-row';
+    const enterBtn = this.makeBtn('Enter valley', () => this.engine.enterValley(), 'pv-btn pv-btn-primary');
+    row.appendChild(enterBtn);
+    card.appendChild(row);
+
+    const warning = document.createElement('p');
+    warning.className = 'pv-warning';
+    warning.style.display = snap.storageWarning ? '' : 'none';
+    card.appendChild(warning);
+    this.bind.entryWarning = warning;
+
+    wrap.appendChild(card);
+    this.root.appendChild(wrap);
+  }
+
+  private mountPlaying() {
+    const topbar = document.createElement('div');
+    topbar.className = 'pv-topbar';
+
+    const leftGroup = document.createElement('div');
+    const compass = document.createElement('div');
+    compass.className = 'pv-compass';
+    leftGroup.appendChild(compass);
+    this.bind.compass = compass;
+    topbar.appendChild(leftGroup);
+
+    const actions = document.createElement('div');
+    actions.className = 'pv-hud-actions';
+
+    const hideBtn = document.createElement('button');
+    hideBtn.className = 'pv-hud-btn';
+    hideBtn.textContent = 'Hide UI';
+    hideBtn.title = 'Press H to toggle interface';
+    hideBtn.addEventListener('click', () => this.engine.toggleUiHidden());
+
+    const menuBtn = document.createElement('button');
+    menuBtn.className = 'pv-hud-btn';
+    menuBtn.textContent = 'Menu';
+    menuBtn.title = 'Press Esc to pause and adjust settings';
+    menuBtn.addEventListener('click', () => this.engine.setPaused(true));
+
+    actions.appendChild(hideBtn);
+    actions.appendChild(menuBtn);
+    topbar.appendChild(actions);
+    this.root.appendChild(topbar);
+
+    // Persistent landmark arrival banner (toggled via display, never recreated)
+    const lm = document.createElement('div');
+    lm.className = 'pv-landmark-banner';
+    lm.style.display = 'none';
+    const lmTitle = document.createElement('h2');
+    lmTitle.className = 'pv-landmark-title';
+    const lmSub = document.createElement('p');
+    lmSub.className = 'pv-landmark-sub';
+    lm.appendChild(lmTitle);
+    lm.appendChild(lmSub);
+    this.root.appendChild(lm);
+    this.bind.landmarkBanner = lm;
+    this.bind.landmarkTitle = lmTitle;
+    this.bind.landmarkSub = lmSub;
+
+    // Persistent context prompt
+    const prompt = document.createElement('div');
+    prompt.className = 'pv-prompt';
+    prompt.style.display = 'none';
+    this.root.appendChild(prompt);
+    this.bind.prompt = prompt;
+
+    // Persistent touch controls so joystick pointer capture is NEVER interrupted!
+    this.mountTouchControls();
+  }
+
+  private mountTouchControls() {
     const layer = document.createElement('div');
     layer.className = 'pv-touch-layer visible';
 
@@ -196,7 +272,7 @@ export class PaintedValleyHud {
       const rect = stick.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
-      const maxR = rect.width * 0.4;
+      const maxR = Math.max(1, rect.width * 0.4);
       let dx = clientX - cx;
       let dy = clientY - cy;
       const dist = Math.hypot(dx, dy);
@@ -209,12 +285,20 @@ export class PaintedValleyHud {
     };
 
     stick.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
       activeId = e.pointerId;
-      stick.setPointerCapture(e.pointerId);
+      try {
+        stick.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if unsupported
+      }
       handleMove(e.clientX, e.clientY);
     });
     stick.addEventListener('pointermove', (e) => {
-      if (e.pointerId === activeId) handleMove(e.clientX, e.clientY);
+      if (e.pointerId === activeId) {
+        e.stopPropagation();
+        handleMove(e.clientX, e.clientY);
+      }
     });
     const endStick = (e: PointerEvent) => {
       if (e.pointerId === activeId) {
@@ -225,6 +309,7 @@ export class PaintedValleyHud {
     };
     stick.addEventListener('pointerup', endStick);
     stick.addEventListener('pointercancel', endStick);
+    stick.addEventListener('lostpointercapture', endStick);
 
     const btns = document.createElement('div');
     btns.className = 'pv-touch-buttons';
@@ -233,13 +318,26 @@ export class PaintedValleyHud {
       const b = document.createElement('button');
       b.className = 'pv-touch-btn';
       b.textContent = label;
-      b.addEventListener('click', onClick);
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onClick();
+      });
       return b;
     };
 
-    if (snap.canSit) btns.appendChild(mkTouch(snap.mode === 'sitting' ? 'Stand' : 'Sit', () => this.engine.triggerSitOrStand()));
-    if (snap.canMount) btns.appendChild(mkTouch(snap.mode === 'bike' ? 'Dismount' : 'Ride', () => this.engine.triggerMountOrDismount()));
-    if (snap.canRingBell) btns.appendChild(mkTouch('Bell', () => this.engine.triggerBell()));
+    const sitBtn = mkTouch('Sit', () => this.engine.triggerSitOrStand());
+    const mountBtn = mkTouch('Ride', () => this.engine.triggerMountOrDismount());
+    const bellBtn = mkTouch('Bell', () => this.engine.triggerBell());
+    sitBtn.style.display = 'none';
+    mountBtn.style.display = 'none';
+    bellBtn.style.display = 'none';
+    this.bind.touchSitBtn = sitBtn;
+    this.bind.touchMountBtn = mountBtn;
+    this.bind.touchBellBtn = bellBtn;
+
+    btns.appendChild(sitBtn);
+    btns.appendChild(mountBtn);
+    btns.appendChild(bellBtn);
     btns.appendChild(mkTouch('Run', () => this.engine.toggleTouchRun()));
     btns.appendChild(mkTouch('Center', () => this.engine.recenterCamera()));
 
@@ -296,33 +394,41 @@ export class PaintedValleyHud {
     });
     modal.appendChild(tabsBar);
 
-    // Body
     const body = document.createElement('div');
     body.className = 'pv-modal-body';
 
     if (this.activeTab === 'season') {
       const sField = document.createElement('div');
       sField.className = 'pv-field';
-      sField.innerHTML = '<span class="pv-label">Season</span>';
+      const sLbl = document.createElement('span');
+      sLbl.className = 'pv-label';
+      sLbl.textContent = 'Season';
+      sField.appendChild(sLbl);
       const sGrid = document.createElement('div');
       sGrid.className = 'pv-grid-2';
+      const seasonBtns = new Map<Season, HTMLButtonElement>();
       SEASONS.forEach((s: Season) => {
-        const b = this.makeBtn(
-          capitalize(s),
-          () => this.engine.setSeason(s),
-          snap.season === s ? 'pv-btn pv-btn-active' : 'pv-btn',
-        );
+        const b = this.makeBtn(capitalize(s), () => this.engine.setSeason(s), 'pv-btn');
+        seasonBtns.set(s, b);
         sGrid.appendChild(b);
       });
+      this.bind.seasonBtns = seasonBtns;
       sField.appendChild(sGrid);
       body.appendChild(sField);
 
       // Hour slider
       const hField = document.createElement('div');
       hField.className = 'pv-field';
-      const hLabel = document.createElement('div');
-      hLabel.className = 'pv-field-row';
-      hLabel.innerHTML = `<span class="pv-label">Time of day</span><span class="pv-muted" style="font-variant-numeric:tabular-nums">${formatClockTime(snap.hour)}</span>`;
+      const hRow = document.createElement('div');
+      hRow.className = 'pv-field-row';
+      const hName = document.createElement('span');
+      hName.className = 'pv-label';
+      hName.textContent = 'Time of day';
+      const hVal = document.createElement('span');
+      hVal.className = 'pv-muted';
+      hVal.style.fontVariantNumeric = 'tabular-nums';
+      hRow.appendChild(hName);
+      hRow.appendChild(hVal);
       const slider = document.createElement('input');
       slider.type = 'range';
       slider.min = '0';
@@ -333,53 +439,51 @@ export class PaintedValleyHud {
       slider.addEventListener('input', () => {
         this.engine.setHour(Number(slider.value));
       });
-      hField.appendChild(hLabel);
+      hField.appendChild(hRow);
       hField.appendChild(slider);
       body.appendChild(hField);
+      this.bind.hourVal = hVal;
+      this.bind.hourSlider = slider;
 
       // Weather selector
       const wField = document.createElement('div');
       wField.className = 'pv-field';
-      wField.innerHTML = '<span class="pv-label">Weather</span>';
+      const wLbl = document.createElement('span');
+      wLbl.className = 'pv-label';
+      wLbl.textContent = 'Weather';
+      wField.appendChild(wLbl);
       const wGrid = document.createElement('div');
       wGrid.className = 'pv-grid-2';
+      const weatherBtns = new Map<Weather, HTMLButtonElement>();
       WEATHERS.forEach((w: Weather) => {
-        wGrid.appendChild(
-          this.makeBtn(
-            capitalize(w),
-            () => this.engine.setWeather(w),
-            snap.weather === w ? 'pv-btn pv-btn-active' : 'pv-btn',
-          ),
-        );
+        const b = this.makeBtn(capitalize(w), () => this.engine.setWeather(w), 'pv-btn');
+        weatherBtns.set(w, b);
+        wGrid.appendChild(b);
       });
+      this.bind.weatherBtns = weatherBtns;
       wField.appendChild(wGrid);
       body.appendChild(wField);
 
       // Freeze clock & aurora preview
       const tRow = document.createElement('div');
       tRow.className = 'pv-btn-row';
-      tRow.appendChild(
-        this.makeBtn(
-          snap.clockFrozen ? 'Clock paused' : 'Pause clock',
-          () => this.engine.setClockFrozen(!snap.clockFrozen),
-          snap.clockFrozen ? 'pv-btn pv-btn-active' : 'pv-btn',
-        ),
-      );
-      tRow.appendChild(
-        this.makeBtn(
-          snap.auroraPreview ? 'Aurora on' : 'Preview winter aurora',
-          () => {
-            if (!snap.auroraPreview) {
-              this.engine.setSeason('winter');
-              this.engine.setHour(22.5);
-              this.engine.setAuroraPreview(true);
-            } else {
-              this.engine.setAuroraPreview(false);
-            }
-          },
-          snap.auroraPreview ? 'pv-btn pv-btn-active' : 'pv-btn',
-        ),
-      );
+      const clockBtn = this.makeBtn('Pause clock', () => {
+        if (this.lastSnap) this.engine.setClockFrozen(!this.lastSnap.clockFrozen);
+      });
+      const auroraBtn = this.makeBtn('Preview winter aurora', () => {
+        if (!this.lastSnap) return;
+        if (!this.lastSnap.auroraPreview) {
+          this.engine.setSeason('winter');
+          this.engine.setHour(22.5);
+          this.engine.setAuroraPreview(true);
+        } else {
+          this.engine.setAuroraPreview(false);
+        }
+      });
+      this.bind.clockBtn = clockBtn;
+      this.bind.auroraBtn = auroraBtn;
+      tRow.appendChild(clockBtn);
+      tRow.appendChild(auroraBtn);
       body.appendChild(tRow);
     } else if (this.activeTab === 'views') {
       const note = document.createElement('p');
@@ -389,18 +493,16 @@ export class PaintedValleyHud {
 
       const grid = document.createElement('div');
       grid.className = 'pv-grid-2';
+      const presetBtns = new Map<string, HTMLButtonElement>();
       this.engine.getPresets().forEach((p) => {
-        grid.appendChild(
-          this.makeBtn(
-            p.label,
-            () => {
-              this.engine.applyCameraPreset(p.id);
-              this.engine.setPaused(false);
-            },
-            snap.activePreset === p.id ? 'pv-btn pv-btn-active' : 'pv-btn',
-          ),
-        );
+        const b = this.makeBtn(p.label, () => {
+          this.engine.applyCameraPreset(p.id);
+          this.engine.setPaused(false);
+        });
+        presetBtns.set(p.id, b);
+        grid.appendChild(b);
       });
+      this.bind.presetBtns = presetBtns;
       body.appendChild(grid);
 
       body.appendChild(
@@ -413,9 +515,11 @@ export class PaintedValleyHud {
       const tbl = document.createElement('div');
       tbl.className = 'pv-keys-table';
       const rows = [
+        ['Enter / Space', 'Enter the valley from opening view'],
         ['WASD / Arrows', 'Walk, or pedal and steer bicycle'],
         ['Shift', 'Run (hold or toggle in Graphics)'],
-        ['Mouse drag', 'Orbit camera around traveler'],
+        ['Space', 'Brake bicycle cleanly to a stop'],
+        ['Mouse drag', 'Look 360° around and up at the sky'],
         ['Scroll wheel', 'Zoom camera in and out'],
         ['C', 'Recenter camera behind traveler'],
         ['E', 'Sit on nearby bench or stand up'],
@@ -426,56 +530,95 @@ export class PaintedValleyHud {
         ['Esc', 'Open or close menu'],
       ];
       rows.forEach(([k, d]) => {
-        tbl.innerHTML += `<span class="pv-key">${k}</span><span>${d}</span>`;
+        const keyEl = document.createElement('span');
+        keyEl.className = 'pv-key';
+        keyEl.textContent = k;
+        const descEl = document.createElement('span');
+        descEl.textContent = d;
+        tbl.appendChild(keyEl);
+        tbl.appendChild(descEl);
       });
       body.appendChild(tbl);
     } else if (this.activeTab === 'sound') {
-      const addVol = (label: string, value: number, onChange: (v: number) => void) => {
+      const makeVolSlider = (label: string, initial: number, onChange: (v: number) => void) => {
         const f = document.createElement('div');
         f.className = 'pv-field';
-        f.innerHTML = `<div class="pv-field-row"><span class="pv-label">${label}</span><span class="pv-muted" style="font-variant-numeric:tabular-nums">${Math.round(value * 100)}%</span></div>`;
+        const row = document.createElement('div');
+        row.className = 'pv-field-row';
+        const lbl = document.createElement('span');
+        lbl.className = 'pv-label';
+        lbl.textContent = label;
+        const val = document.createElement('span');
+        val.className = 'pv-muted';
+        val.style.fontVariantNumeric = 'tabular-nums';
+        row.appendChild(lbl);
+        row.appendChild(val);
         const sl = document.createElement('input');
         sl.type = 'range';
         sl.min = '0';
         sl.max = '1';
         sl.step = '0.05';
-        sl.value = String(value);
+        sl.value = String(initial);
         sl.className = 'pv-range';
         sl.addEventListener('input', () => onChange(Number(sl.value)));
+        f.appendChild(row);
         f.appendChild(sl);
         body.appendChild(f);
+        return { val, sl };
       };
-      addVol('Master volume', settings.masterVolume, (v) => this.engine.updateSettings({ masterVolume: v }));
-      addVol('Ambience (wind & water)', settings.ambienceVolume, (v) => this.engine.updateSettings({ ambienceVolume: v }));
-      addVol('Effects (steps, tires, bell)', settings.effectsVolume, (v) => this.engine.updateSettings({ effectsVolume: v }));
-      body.appendChild(
-        this.makeBtn(
-          settings.muted ? 'Unmute sound' : 'Mute sound',
-          () => this.engine.updateSettings({ muted: !settings.muted }),
-          settings.muted ? 'pv-btn pv-btn-active' : 'pv-btn',
-        ),
+      const m = makeVolSlider('Master volume', settings.masterVolume, (v) =>
+        this.engine.updateSettings({ masterVolume: v }),
       );
+      const a = makeVolSlider('Ambience (wind & water)', settings.ambienceVolume, (v) =>
+        this.engine.updateSettings({ ambienceVolume: v }),
+      );
+      const fx = makeVolSlider('Effects (steps, tires, bell)', settings.effectsVolume, (v) =>
+        this.engine.updateSettings({ effectsVolume: v }),
+      );
+      this.bind.volMasterVal = m.val;
+      this.bind.volMasterSlider = m.sl;
+      this.bind.volAmbVal = a.val;
+      this.bind.volAmbSlider = a.sl;
+      this.bind.volFxVal = fx.val;
+      this.bind.volFxSlider = fx.sl;
+
+      const muteBtn = this.makeBtn('Mute sound', () => {
+        const cur = this.engine.getSettings();
+        this.engine.updateSettings({ muted: !cur.muted });
+      });
+      this.bind.muteBtn = muteBtn;
+      body.appendChild(muteBtn);
     } else if (this.activeTab === 'graphics') {
       const qField = document.createElement('div');
       qField.className = 'pv-field';
-      qField.innerHTML = '<span class="pv-label">Quality preset</span>';
+      const qLbl = document.createElement('span');
+      qLbl.className = 'pv-label';
+      qLbl.textContent = 'Quality preset';
+      qField.appendChild(qLbl);
       const qGrid = document.createElement('div');
       qGrid.className = 'pv-grid-2';
+      const qualityBtns = new Map<QualityPreset, HTMLButtonElement>();
       (['low', 'balanced', 'high'] as QualityPreset[]).forEach((q) => {
-        qGrid.appendChild(
-          this.makeBtn(
-            capitalize(q),
-            () => this.engine.updateSettings({ quality: q }),
-            settings.quality === q ? 'pv-btn pv-btn-active' : 'pv-btn',
-          ),
-        );
+        const b = this.makeBtn(capitalize(q), () => this.engine.updateSettings({ quality: q }), 'pv-btn');
+        qualityBtns.set(q, b);
+        qGrid.appendChild(b);
       });
+      this.bind.qualityBtns = qualityBtns;
       qField.appendChild(qGrid);
       body.appendChild(qField);
 
       const sField = document.createElement('div');
       sField.className = 'pv-field';
-      sField.innerHTML = `<div class="pv-field-row"><span class="pv-label">Camera sensitivity</span><span class="pv-muted" style="font-variant-numeric:tabular-nums">${settings.sensitivity.toFixed(1)}×</span></div>`;
+      const sRow = document.createElement('div');
+      sRow.className = 'pv-field-row';
+      const sName = document.createElement('span');
+      sName.className = 'pv-label';
+      sName.textContent = 'Camera sensitivity';
+      const sVal = document.createElement('span');
+      sVal.className = 'pv-muted';
+      sVal.style.fontVariantNumeric = 'tabular-nums';
+      sRow.appendChild(sName);
+      sRow.appendChild(sVal);
       const sl = document.createElement('input');
       sl.type = 'range';
       sl.min = '0.4';
@@ -484,98 +627,101 @@ export class PaintedValleyHud {
       sl.value = String(settings.sensitivity);
       sl.className = 'pv-range';
       sl.addEventListener('input', () => this.engine.updateSettings({ sensitivity: Number(sl.value) }));
+      sField.appendChild(sRow);
       sField.appendChild(sl);
       body.appendChild(sField);
+      this.bind.sensVal = sVal;
+      this.bind.sensSlider = sl;
 
       const toggles = document.createElement('div');
       toggles.className = 'pv-btn-row';
-      toggles.appendChild(
-        this.makeBtn(
-          settings.invertY ? 'Invert Y: On' : 'Invert Y: Off',
-          () => this.engine.updateSettings({ invertY: !settings.invertY }),
-          settings.invertY ? 'pv-btn pv-btn-active' : 'pv-btn',
-        ),
-      );
-      toggles.appendChild(
-        this.makeBtn(
-          settings.reducedMotion ? 'Reduced motion: On' : 'Reduced motion: Off',
-          () => this.engine.updateSettings({ reducedMotion: !settings.reducedMotion }),
-          settings.reducedMotion ? 'pv-btn pv-btn-active' : 'pv-btn',
-        ),
-      );
-      toggles.appendChild(
-        this.makeBtn(
-          settings.showCompass ? 'Compass: On' : 'Compass: Off',
-          () => this.engine.updateSettings({ showCompass: !settings.showCompass }),
-          settings.showCompass ? 'pv-btn pv-btn-active' : 'pv-btn',
-        ),
-      );
-      toggles.appendChild(
-        this.makeBtn(
-          settings.runToggle ? 'Run: Toggle' : 'Run: Hold Shift',
-          () => this.engine.updateSettings({ runToggle: !settings.runToggle }),
-          settings.runToggle ? 'pv-btn pv-btn-active' : 'pv-btn',
-        ),
-      );
+      const invertYBtn = this.makeBtn('Invert Y', () => {
+        const cur = this.engine.getSettings();
+        this.engine.updateSettings({ invertY: !cur.invertY });
+      });
+      const reducedMotionBtn = this.makeBtn('Reduced motion', () => {
+        const cur = this.engine.getSettings();
+        this.engine.updateSettings({ reducedMotion: !cur.reducedMotion });
+      });
+      const compassToggleBtn = this.makeBtn('Compass', () => {
+        const cur = this.engine.getSettings();
+        this.engine.updateSettings({ showCompass: !cur.showCompass });
+      });
+      const runToggleBtn = this.makeBtn('Run mode', () => {
+        const cur = this.engine.getSettings();
+        this.engine.updateSettings({ runToggle: !cur.runToggle });
+      });
+      this.bind.invertYBtn = invertYBtn;
+      this.bind.reducedMotionBtn = reducedMotionBtn;
+      this.bind.compassToggleBtn = compassToggleBtn;
+      this.bind.runToggleBtn = runToggleBtn;
+      toggles.appendChild(invertYBtn);
+      toggles.appendChild(reducedMotionBtn);
+      toggles.appendChild(compassToggleBtn);
+      toggles.appendChild(runToggleBtn);
       body.appendChild(toggles);
 
       const perf = document.createElement('p');
       perf.className = 'pv-muted';
       perf.style.fontVariantNumeric = 'tabular-nums';
-      perf.textContent = `${snap.fps} fps · ${snap.draws} draw calls · ${Math.round(snap.triangles / 1000)}k triangles`;
+      this.bind.perfText = perf;
       body.appendChild(perf);
     } else if (this.activeTab === 'share') {
-      const shareUrl = buildShareUrl(snap.seed, snap.season, snap.hour);
       const sf = document.createElement('div');
       sf.className = 'pv-field';
-      sf.innerHTML = '<span class="pv-label">Share this valley</span>';
+      const sTitle = document.createElement('span');
+      sTitle.className = 'pv-label';
+      sTitle.textContent = 'Share this valley';
+      sf.appendChild(sTitle);
       const urlInput = document.createElement('input');
       urlInput.type = 'text';
       urlInput.readOnly = true;
-      urlInput.value = shareUrl;
       urlInput.className = 'pv-input';
       urlInput.addEventListener('click', () => urlInput.select());
       sf.appendChild(urlInput);
+      this.bind.shareUrlInput = urlInput;
 
       const copyRow = document.createElement('div');
       copyRow.className = 'pv-btn-row';
+      const msg = document.createElement('span');
+      msg.className = 'pv-muted';
+      this.bind.shareCopyMsg = msg;
       copyRow.appendChild(
         this.makeBtn(
           'Copy link',
           () => {
+            const shareUrl = urlInput.value;
             if (navigator.clipboard?.writeText) {
               navigator.clipboard.writeText(shareUrl).then(
                 () => {
                   this.shareCopiedMsg = 'Copied to clipboard.';
-                  if (this.lastSnap) this.render(this.lastSnap);
+                  msg.textContent = this.shareCopiedMsg;
                 },
                 () => {
                   urlInput.select();
                   this.shareCopiedMsg = 'Select the link above to copy.';
-                  if (this.lastSnap) this.render(this.lastSnap);
+                  msg.textContent = this.shareCopiedMsg;
                 },
               );
             } else {
               urlInput.select();
               this.shareCopiedMsg = 'Select the link above to copy.';
-              if (this.lastSnap) this.render(this.lastSnap);
+              msg.textContent = this.shareCopiedMsg;
             }
           },
           'pv-btn pv-btn-primary',
         ),
       );
-      if (this.shareCopiedMsg) {
-        const msg = document.createElement('span');
-        msg.className = 'pv-muted';
-        msg.textContent = this.shareCopiedMsg;
-        copyRow.appendChild(msg);
-      }
+      copyRow.appendChild(msg);
       sf.appendChild(copyRow);
       body.appendChild(sf);
 
       const seedField = document.createElement('div');
       seedField.className = 'pv-field';
-      seedField.innerHTML = '<span class="pv-label">Generate a different valley seed</span>';
+      const seedLbl = document.createElement('span');
+      seedLbl.className = 'pv-label';
+      seedLbl.textContent = 'Generate a different valley seed';
+      seedField.appendChild(seedLbl);
       const sInput = document.createElement('input');
       sInput.type = 'text';
       sInput.value = this.seedInputVal;
@@ -583,20 +729,31 @@ export class PaintedValleyHud {
       sInput.addEventListener('input', () => {
         this.seedInputVal = sInput.value;
       });
+      sInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          this.engine.startNewSeed(this.seedInputVal);
+          this.engine.setPaused(false);
+        }
+      });
       seedField.appendChild(sInput);
 
       const sBtns = document.createElement('div');
       sBtns.className = 'pv-btn-row';
       sBtns.appendChild(
-        this.makeBtn('Load seed', () => {
-          this.engine.startNewSeed(this.seedInputVal);
-          this.engine.setPaused(false);
-        }, 'pv-btn pv-btn-warm'),
+        this.makeBtn(
+          'Load seed',
+          () => {
+            this.engine.startNewSeed(this.seedInputVal);
+            this.engine.setPaused(false);
+          },
+          'pv-btn pv-btn-warm',
+        ),
       );
       sBtns.appendChild(
         this.makeBtn('Random valley', () => {
           const r = Math.floor(Math.random() * 999999);
           this.seedInputVal = String(r);
+          sInput.value = this.seedInputVal;
           this.engine.startNewSeed(r);
           this.engine.setPaused(false);
         }),
@@ -609,6 +766,7 @@ export class PaintedValleyHud {
         presets.appendChild(
           this.makeBtn(String(rs), () => {
             this.seedInputVal = String(rs);
+            sInput.value = this.seedInputVal;
             this.engine.startNewSeed(rs);
             this.engine.setPaused(false);
           }),
@@ -645,28 +803,145 @@ export class PaintedValleyHud {
     this.root.appendChild(backdrop);
   }
 
+  private patchDynamic(snap: HudSnapshot) {
+    const settings = this.engine.getSettings();
+    const b = this.bind;
+
+    if (b.previewText) {
+      b.previewText.textContent = `Previewing valley ${snap.seed} · ${capitalize(snap.season)} ${formatClockTime(snap.hour)}`;
+    }
+    if (b.entryMeta) {
+      b.entryMeta.textContent = `Valley ${snap.seed} · ${capitalize(snap.season)} · ${formatClockTime(snap.hour)}`;
+    }
+    if (b.entryWarning) {
+      b.entryWarning.style.display = snap.storageWarning ? '' : 'none';
+      b.entryWarning.textContent = snap.storageWarning ?? '';
+    }
+
+    if (b.compass) {
+      b.compass.style.display = settings.showCompass ? '' : 'none';
+      if (settings.showCompass) {
+        b.compass.textContent = `${headingToLabel(snap.headingDeg)} · ${capitalize(snap.season)} · ${formatClockTime(snap.hour)}`;
+      }
+    }
+    if (b.landmarkBanner && b.landmarkTitle && b.landmarkSub) {
+      if (snap.landmarkName) {
+        b.landmarkBanner.style.display = '';
+        b.landmarkTitle.textContent = snap.landmarkName;
+        b.landmarkSub.textContent = snap.landmarkSubtitle ?? '';
+      } else {
+        b.landmarkBanner.style.display = 'none';
+      }
+    }
+    if (b.prompt) {
+      if (snap.contextPrompt) {
+        b.prompt.style.display = '';
+        b.prompt.textContent = snap.contextPrompt;
+      } else {
+        b.prompt.style.display = 'none';
+      }
+    }
+    if (b.touchSitBtn) {
+      b.touchSitBtn.style.display = snap.canSit ? '' : 'none';
+      b.touchSitBtn.textContent = snap.mode === 'sitting' ? 'Stand' : 'Sit';
+    }
+    if (b.touchMountBtn) {
+      b.touchMountBtn.style.display = snap.canMount ? '' : 'none';
+      b.touchMountBtn.textContent = snap.mode === 'bike' ? 'Dismount' : 'Ride';
+    }
+    if (b.touchBellBtn) {
+      b.touchBellBtn.style.display = snap.canRingBell ? '' : 'none';
+    }
+
+    // Season tab
+    b.seasonBtns?.forEach((btn, s) => {
+      btn.className = snap.season === s ? 'pv-btn pv-btn-active' : 'pv-btn';
+    });
+    b.weatherBtns?.forEach((btn, w) => {
+      btn.className = snap.weather === w ? 'pv-btn pv-btn-active' : 'pv-btn';
+    });
+    if (b.hourVal) b.hourVal.textContent = formatClockTime(snap.hour);
+    if (b.hourSlider && document.activeElement !== b.hourSlider) {
+      b.hourSlider.value = String(snap.hour);
+    }
+    if (b.clockBtn) {
+      b.clockBtn.textContent = snap.clockFrozen ? 'Clock paused' : 'Pause clock';
+      b.clockBtn.className = snap.clockFrozen ? 'pv-btn pv-btn-active' : 'pv-btn';
+    }
+    if (b.auroraBtn) {
+      b.auroraBtn.textContent = snap.auroraPreview ? 'Aurora on' : 'Preview winter aurora';
+      b.auroraBtn.className = snap.auroraPreview ? 'pv-btn pv-btn-active' : 'pv-btn';
+    }
+
+    // Views tab
+    b.presetBtns?.forEach((btn, id) => {
+      btn.className = snap.activePreset === id ? 'pv-btn pv-btn-active' : 'pv-btn';
+    });
+
+    // Sound tab
+    if (b.volMasterVal) b.volMasterVal.textContent = `${Math.round(settings.masterVolume * 100)}%`;
+    if (b.volMasterSlider && document.activeElement !== b.volMasterSlider) {
+      b.volMasterSlider.value = String(settings.masterVolume);
+    }
+    if (b.volAmbVal) b.volAmbVal.textContent = `${Math.round(settings.ambienceVolume * 100)}%`;
+    if (b.volAmbSlider && document.activeElement !== b.volAmbSlider) {
+      b.volAmbSlider.value = String(settings.ambienceVolume);
+    }
+    if (b.volFxVal) b.volFxVal.textContent = `${Math.round(settings.effectsVolume * 100)}%`;
+    if (b.volFxSlider && document.activeElement !== b.volFxSlider) {
+      b.volFxSlider.value = String(settings.effectsVolume);
+    }
+    if (b.muteBtn) {
+      b.muteBtn.textContent = settings.muted ? 'Unmute sound' : 'Mute sound';
+      b.muteBtn.className = settings.muted ? 'pv-btn pv-btn-active' : 'pv-btn';
+    }
+
+    // Graphics tab
+    b.qualityBtns?.forEach((btn, q) => {
+      btn.className = settings.quality === q ? 'pv-btn pv-btn-active' : 'pv-btn';
+    });
+    if (b.sensVal) b.sensVal.textContent = `${settings.sensitivity.toFixed(1)}×`;
+    if (b.sensSlider && document.activeElement !== b.sensSlider) {
+      b.sensSlider.value = String(settings.sensitivity);
+    }
+    if (b.invertYBtn) {
+      b.invertYBtn.textContent = settings.invertY ? 'Invert Y: On' : 'Invert Y: Off';
+      b.invertYBtn.className = settings.invertY ? 'pv-btn pv-btn-active' : 'pv-btn';
+    }
+    if (b.reducedMotionBtn) {
+      b.reducedMotionBtn.textContent = settings.reducedMotion ? 'Reduced motion: On' : 'Reduced motion: Off';
+      b.reducedMotionBtn.className = settings.reducedMotion ? 'pv-btn pv-btn-active' : 'pv-btn';
+    }
+    if (b.compassToggleBtn) {
+      b.compassToggleBtn.textContent = settings.showCompass ? 'Compass: On' : 'Compass: Off';
+      b.compassToggleBtn.className = settings.showCompass ? 'pv-btn pv-btn-active' : 'pv-btn';
+    }
+    if (b.runToggleBtn) {
+      b.runToggleBtn.textContent = settings.runToggle ? 'Run: Toggle' : 'Run: Hold Shift';
+      b.runToggleBtn.className = settings.runToggle ? 'pv-btn pv-btn-active' : 'pv-btn';
+    }
+    if (b.perfText) {
+      b.perfText.textContent = `${snap.fps} fps · ${snap.draws} draw calls · ${Math.round(snap.triangles / 1000)}k triangles`;
+    }
+
+    // Share tab
+    if (b.shareUrlInput) {
+      const shareUrl = buildShareUrl(snap.seed, snap.season, snap.hour);
+      if (shareUrl !== this.lastShareUrl) {
+        this.lastShareUrl = shareUrl;
+        b.shareUrlInput.value = shareUrl;
+      }
+    }
+    if (b.shareCopyMsg && b.shareCopyMsg.textContent !== this.shareCopiedMsg) {
+      b.shareCopyMsg.textContent = this.shareCopiedMsg;
+    }
+  }
+
   private makeBtn(label: string, onClick: () => void, className = 'pv-btn'): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.className = className;
     btn.textContent = label;
     btn.addEventListener('click', onClick);
     return btn;
-  }
-
-  private escape(str: string): string {
-    return str.replace(/[&<>"']/g, (ch) => {
-      switch (ch) {
-        case '&':
-          return '&amp;';
-        case '<':
-          return '&lt;';
-        case '>':
-          return '&gt;';
-        case '"':
-          return '&quot;';
-        default:
-          return '&#39;';
-      }
-    });
   }
 }

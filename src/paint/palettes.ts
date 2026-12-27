@@ -30,76 +30,76 @@ const hex = (h: string) => new THREE.Color(h);
 
 export const SEASON_PALETTES: Record<Season, SeasonPalette> = {
   spring: {
-    grassDark: hex('#56774c'),
-    grassMid: hex('#82ac63'),
-    grassLight: hex('#b5d47f'),
-    roadMid: hex('#bfa885'),
-    roadTrack: hex('#937b5a'),
-    shadowTint: hex('#544970'),
-    leafA: hex('#8dbb69'),
-    leafB: hex('#a3c97d'),
-    leafC: hex('#f4b7c5'),
-    blossom: hex('#f8ced9'),
-    spruceDark: hex('#2d524c'),
-    spruceLight: hex('#4f7b61'),
-    waterDeep: hex('#377286'),
-    waterShallow: hex('#77bfc5'),
+    grassDark: hex('#2c6334'),
+    grassMid: hex('#56a14a'),
+    grassLight: hex('#92cc63'),
+    roadMid: hex('#c2ab89'),
+    roadTrack: hex('#8f7858'),
+    shadowTint: hex('#36476d'),
+    leafA: hex('#4f9948'),
+    leafB: hex('#84c05c'),
+    leafC: hex('#f2b6c8'),
+    blossom: hex('#f6ccd8'),
+    spruceDark: hex('#164035'),
+    spruceLight: hex('#2c7054'),
+    waterDeep: hex('#1c5f7d'),
+    waterShallow: hex('#4cb1bf'),
     snowFactor: 0.0,
-    leafLoss: 0.08,
-    cropColorA: hex('#8ab867'),
-    cropColorB: hex('#f4b7c5'),
-    cropColorC: hex('#c7b3db'),
-    skyZenithDay: hex('#588ab5'),
-    skyHorizonDay: hex('#e6e1d1'),
-    fogDay: hex('#c7d5da'),
+    leafLoss: 0.06,
+    cropColorA: hex('#7eb55e'),
+    cropColorB: hex('#f2b6c8'),
+    cropColorC: hex('#b59ce0'),
+    skyZenithDay: hex('#2269b5'),
+    skyHorizonDay: hex('#cfe5f2'),
+    fogDay: hex('#b5d0e0'),
   },
   summer: {
-    grassDark: hex('#33623a'),
-    grassMid: hex('#589547'),
-    grassLight: hex('#a5b952'),
-    roadMid: hex('#c7ae83'),
-    roadTrack: hex('#9a7d56'),
-    shadowTint: hex('#24495c'),
-    leafA: hex('#3f783b'),
-    leafB: hex('#67a147'),
-    leafC: hex('#c9c553'),
+    grassDark: hex('#1e592d'),
+    grassMid: hex('#3e8f42'),
+    grassLight: hex('#7bc255'),
+    roadMid: hex('#c4ad88'),
+    roadTrack: hex('#937b56'),
+    shadowTint: hex('#1e4463'),
+    leafA: hex('#286936'),
+    leafB: hex('#4e9944'),
+    leafC: hex('#b5c94f'),
     blossom: hex('#e7bf54'),
-    spruceDark: hex('#1e423e'),
-    spruceLight: hex('#3a6d56'),
-    waterDeep: hex('#225c6b'),
-    waterShallow: hex('#338983'),
+    spruceDark: hex('#10382e'),
+    spruceLight: hex('#26694a'),
+    waterDeep: hex('#145670'),
+    waterShallow: hex('#2da19e'),
     snowFactor: 0.0,
     leafLoss: 0.0,
     cropColorA: hex('#e7bf54'),
-    cropColorB: hex('#7da74f'),
-    cropColorC: hex('#8b78b8'),
-    skyZenithDay: hex('#3b73a8'),
-    skyHorizonDay: hex('#dae5df'),
-    fogDay: hex('#bdd3d4'),
+    cropColorB: hex('#61a146'),
+    cropColorC: hex('#8b78c7'),
+    skyZenithDay: hex('#185fae'),
+    skyHorizonDay: hex('#bedff2'),
+    fogDay: hex('#9fc8de'),
   },
   autumn: {
-    grassDark: hex('#5d5e37'),
-    grassMid: hex('#8a8c44'),
-    grassLight: hex('#c7a44a'),
-    roadMid: hex('#b9976f'),
-    roadTrack: hex('#876447'),
-    shadowTint: hex('#493950'),
-    leafA: hex('#a64d33'),
-    leafB: hex('#d89036'),
-    leafC: hex('#f7d675'),
+    grassDark: hex('#2c5833'),
+    grassMid: hex('#4f8242'),
+    grassLight: hex('#8aa649'),
+    roadMid: hex('#b99a74'),
+    roadTrack: hex('#856549'),
+    shadowTint: hex('#32405e'),
+    leafA: hex('#a84d32'),
+    leafB: hex('#d98f34'),
+    leafC: hex('#f2cf68'),
     blossom: hex('#e8a346'),
-    spruceDark: hex('#233e3d'),
-    spruceLight: hex('#466351'),
-    waterDeep: hex('#2c4f65'),
-    waterShallow: hex('#638b96'),
+    spruceDark: hex('#153930'),
+    spruceLight: hex('#2e6347'),
+    waterDeep: hex('#184c6b'),
+    waterShallow: hex('#3d8d9e'),
     snowFactor: 0.0,
-    leafLoss: 0.16,
+    leafLoss: 0.14,
     cropColorA: hex('#d89036'),
     cropColorB: hex('#c7663e'),
     cropColorC: hex('#d9c273'),
-    skyZenithDay: hex('#4f739a'),
-    skyHorizonDay: hex('#e9cfad'),
-    fogDay: hex('#cfb9a8'),
+    skyZenithDay: hex('#2463a6'),
+    skyHorizonDay: hex('#d6e0e8'),
+    fogDay: hex('#a8c2d6'),
   },
   winter: {
     grassDark: hex('#516678'),
@@ -143,17 +143,17 @@ export interface LightingState {
   auroraIntensity: number;
 }
 
-const _dawnZenith = hex('#3d4c7a');
-const _dawnHorizon = hex('#efaa7e');
-const _sunsetZenith = hex('#3d3866');
-const _sunsetHorizon = hex('#e88351');
-const _nightZenith = hex('#0c172b');
-const _nightHorizon = hex('#1d3252');
-const _nightFog = hex('#16243b');
-const _sunGold = hex('#ffd79a');
+const _dawnZenith = hex('#303d69');
+const _dawnHorizon = hex('#f2a673');
+const _sunsetZenith = hex('#2d2754');
+const _sunsetHorizon = hex('#e87544');
+const _nightZenith = hex('#071022');
+const _nightHorizon = hex('#122442');
+const _nightFog = hex('#0d1a30');
+const _sunGold = hex('#ffd185');
 const _sunNoon = hex('#fff2d6');
-const _sunLow = hex('#ff9e5b');
-const _moonLight = hex('#92b5db');
+const _sunLow = hex('#ff8d4a');
+const _moonLight = hex('#7ba6db');
 
 export function computeLightingState(
   season: Season,
@@ -186,64 +186,63 @@ export function computeLightingState(
   const elev = inDayWindow ? Math.max(-0.22, rawElev * 0.88) : -0.35;
   const azimuth = 0.55 + (hour / 24) * Math.PI * 1.45;
 
-  // For default 16:00 autumn, make sure warm golden light breaks from west-southwest across the road toward the windmill!
   const sunX = Math.cos(azimuth) * Math.cos(Math.max(0.08, elev));
   const sunZ = Math.sin(azimuth) * Math.cos(Math.max(0.08, elev));
   const sunY = Math.max(0.14, elev);
 
   // Daylight blend 0..1
   const daylight = THREE.MathUtils.clamp((rawElev + 0.16) / 0.52, 0, 1);
-  const goldenFactor = Math.exp(-Math.pow((hour - 16.4) / 2.2, 2)) + Math.exp(-Math.pow((hour - 6.8) / 1.8, 2));
-  const sunsetFactor = Math.exp(-Math.pow((hour - 19.0) / 1.4, 2));
-  const dawnFactor = Math.exp(-Math.pow((hour - 6.2) / 1.3, 2));
+  const goldenFactor = Math.exp(-Math.pow((hour - 16.5) / 2.0, 2)) + Math.exp(-Math.pow((hour - 6.8) / 1.7, 2));
+  const sunsetFactor = Math.exp(-Math.pow((hour - 19.1) / 1.4, 2));
+  const dawnFactor = Math.exp(-Math.pow((hour - 6.1) / 1.3, 2));
 
   if (daylight > 0.08) {
     state.sunDir.set(sunX, sunY, sunZ).normalize();
   } else {
-    // High cool moonlight when sun is down
-    state.sunDir.set(-0.35, 0.72, -0.58).normalize();
+    // High cool silver-blue moonlight slicing cleanly across the valley
+    state.sunDir.set(-0.42, 0.68, -0.6).normalize();
   }
 
   // Sky zenith & horizon
   state.skyZenith.copy(_nightZenith).lerp(pal.skyZenithDay, daylight);
-  state.skyZenith.lerp(_dawnZenith, dawnFactor * 0.55);
-  state.skyZenith.lerp(_sunsetZenith, sunsetFactor * 0.7);
+  state.skyZenith.lerp(_dawnZenith, dawnFactor * 0.6);
+  state.skyZenith.lerp(_sunsetZenith, sunsetFactor * 0.78);
 
   state.skyHorizon.copy(_nightHorizon).lerp(pal.skyHorizonDay, daylight);
-  state.skyHorizon.lerp(_dawnHorizon, dawnFactor * 0.65);
-  state.skyHorizon.lerp(_sunsetHorizon, sunsetFactor * 0.8);
+  state.skyHorizon.lerp(_dawnHorizon, dawnFactor * 0.72);
+  state.skyHorizon.lerp(_sunsetHorizon, sunsetFactor * 0.86);
 
   // Fog tracks horizon smoothly
   state.fogColor.copy(_nightFog).lerp(pal.fogDay, daylight);
   state.fogColor.lerp(state.skyHorizon, 0.35);
 
-  const weatherFog = weather === 'mist' ? 0.0044 : weather === 'snow' ? 0.0036 : weather === 'shower' ? 0.0031 : 0.0019;
-  state.fogDensity = weatherFog + (1 - daylight) * 0.00055;
+  const weatherFog = weather === 'mist' ? 0.0044 : weather === 'snow' ? 0.0034 : weather === 'shower' ? 0.0029 : 0.00115;
+  state.fogDensity = weatherFog + (1 - daylight) * 0.00075;
 
-  // Sun color & intensity
+  // Sun/moon color & dramatic intensity curve
   state.sunColor.copy(_moonLight).lerp(_sunNoon, daylight);
-  state.sunColor.lerp(_sunGold, Math.min(1, goldenFactor * 0.82));
-  state.sunColor.lerp(_sunLow, Math.min(1, sunsetFactor * 0.65));
+  state.sunColor.lerp(_sunGold, Math.min(1, goldenFactor * 0.88));
+  state.sunColor.lerp(_sunLow, Math.min(1, sunsetFactor * 0.72));
 
   const weatherDim = weather === 'shower' ? 0.68 : weather === 'mist' ? 0.78 : weather === 'snow' ? 0.82 : 1.0;
-  state.sunIntensity = (0.36 + daylight * 1.18) * weatherDim;
+  state.sunIntensity = (0.24 + daylight * 1.32) * weatherDim;
 
-  // Shadow tint shifts subtly plum/blue/teal
+  // Shadow tint shifts deeply indigo-plum at night for true storybook moonlight
   state.shadowTint.copy(pal.shadowTint);
-  if (daylight < 0.35) {
-    state.shadowTint.lerp(hex('#13223b'), 1 - daylight / 0.35);
+  if (daylight < 0.42) {
+    state.shadowTint.lerp(hex('#0a152e'), 1 - daylight / 0.42);
   }
 
-  // Ambient fill (always warm/cool balanced, never flat black night)
-  state.ambientColor.copy(_nightHorizon).lerp(pal.skyHorizonDay, daylight * 0.75 + 0.25);
-  state.ambientIntensity = (0.42 + daylight * 0.32) * (season === 'winter' ? 1.1 : 1.0);
+  // Moody ambient fill — crisp cool dark indigo at night so lanterns truly glow!
+  state.ambientColor.copy(_nightHorizon).lerp(pal.skyHorizonDay, daylight * 0.88 + 0.06);
+  state.ambientIntensity = (0.16 + daylight * 0.56) * (season === 'winter' ? 1.18 : 1.0);
 
   state.daylight = daylight;
-  state.lanternLevel = THREE.MathUtils.clamp((0.62 - daylight) / 0.52, 0, 1);
+  state.lanternLevel = THREE.MathUtils.clamp((0.72 - daylight) / 0.52, 0, 1);
 
   const isClearNight = daylight < 0.22 && (weather === 'clear' || auroraPreview);
   state.auroraIntensity = auroraPreview
-    ? Math.max(0.88, (1 - daylight) * 1.0)
+    ? Math.max(0.85, (1 - daylight) * 1.0)
     : season === 'winter' && isClearNight
       ? THREE.MathUtils.clamp((0.22 - daylight) / 0.2, 0, 0.92)
       : 0;

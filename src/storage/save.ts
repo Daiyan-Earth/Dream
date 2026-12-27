@@ -91,10 +91,7 @@ export function validateSaveGame(raw: unknown): SaveGame | null {
       clockFrozen: Boolean(s.environment.clockFrozen),
       auroraPreview: Boolean(s.environment.auroraPreview),
     },
-    settings: {
-      ...DEFAULT_SETTINGS,
-      ...(s.settings ?? {}),
-    },
+    settings: sanitizeSettings(s.settings),
     updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : Date.now(),
   };
 }
@@ -158,11 +155,31 @@ export async function writeSaveGame(save: SaveGame): Promise<boolean> {
   }
 }
 
+function sanitizeSettings(raw: unknown): GameSettings {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
+  const s = raw as Partial<GameSettings>;
+  const quality = s.quality === 'low' || s.quality === 'balanced' || s.quality === 'high' ? s.quality : DEFAULT_SETTINGS.quality;
+  const num = (v: unknown, min: number, max: number, fallback: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+  return {
+    quality,
+    masterVolume: num(s.masterVolume, 0, 1, DEFAULT_SETTINGS.masterVolume),
+    ambienceVolume: num(s.ambienceVolume, 0, 1, DEFAULT_SETTINGS.ambienceVolume),
+    effectsVolume: num(s.effectsVolume, 0, 1, DEFAULT_SETTINGS.effectsVolume),
+    muted: Boolean(s.muted ?? DEFAULT_SETTINGS.muted),
+    sensitivity: num(s.sensitivity, 0.4, 2.0, DEFAULT_SETTINGS.sensitivity),
+    invertY: Boolean(s.invertY ?? DEFAULT_SETTINGS.invertY),
+    reducedMotion: Boolean(s.reducedMotion ?? DEFAULT_SETTINGS.reducedMotion),
+    showCompass: s.showCompass !== undefined ? Boolean(s.showCompass) : DEFAULT_SETTINGS.showCompass,
+    runToggle: Boolean(s.runToggle ?? DEFAULT_SETTINGS.runToggle),
+  };
+}
+
 export function loadSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
-      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      return sanitizeSettings(JSON.parse(raw));
     }
   } catch {
     // Ignore
