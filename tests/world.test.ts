@@ -96,10 +96,10 @@ describe('actor-sized and swept collision geometry', () => {
     ]);
     expect(index(0.8, 0, 0.45)).toBe(false);
     expect(index(0.8, 0, 0.2)).toBe(true);
-    expect(index(8, 2.7, 0.82)).toBe(false);
-    expect(index(8, 3.2, 0.82)).toBe(true);
+    expect(index(8, 0.8, 0.82)).toBe(false);
+    expect(index(8, 1.2, 0.82)).toBe(true);
     // A circular actor near a box corner should not be rejected by an inflated AABB corner.
-    expect(index(8.72, 2.72, 0.82)).toBe(true);
+    expect(index(10.72, 0.72, 0.82)).toBe(true);
   });
 
   it('covers generated signposts, boulders, fences and retaining walls', () => {
