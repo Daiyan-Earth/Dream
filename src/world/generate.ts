@@ -1735,7 +1735,17 @@ export function validateWorld(world: WorldSpec): ValidationReport {
         const t = j / Math.max(1, steps);
         const x = a.x + (b.x-a.x)*t, z = a.z + (b.z-a.z)*t;
         if (!free(x,z)) {
-          issues.push(road.id + ' blocked by an obstacle near ' + Math.round(a.dist) + ' m');
+          const blocker = world.colliders.find((collider) => {
+            const dx = x - collider.x, dz = z - collider.z;
+            if (collider.kind === 'circle') return Math.hypot(dx, dz) < (collider.radius ?? 0.5) + 0.45;
+            const cos = Math.cos(collider.yaw ?? 0), sin = Math.sin(collider.yaw ?? 0);
+            const localX = cos * dx - sin * dz, localZ = sin * dx + cos * dz;
+            const halfW = collider.halfW ?? 2, halfD = collider.halfD ?? 2;
+            const closestX = Math.max(-halfW, Math.min(halfW, localX));
+            const closestZ = Math.max(-halfD, Math.min(halfD, localZ));
+            return Math.hypot(localX - closestX, localZ - closestZ) < 0.45;
+          });
+          issues.push(road.id + ' blocked by ' + (blocker?.label ?? 'an obstacle') + ' near ' + Math.round(a.dist) + ' m');
           blocked = true;
           break;
         }
