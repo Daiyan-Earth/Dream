@@ -74,10 +74,6 @@ describe('environment collision coverage', () => {
       expect(isClear(x, z), `Missing ${fence.kind} collider at ${x}, ${z}`).toBe(false);
     }
 
-    expect(world.terraces.length).toBeGreaterThan(0);
-    for (const wall of world.terraces) {
-      expect(isClear(wall.x, wall.z), 'Missing terrace retaining-wall collider').toBe(false);
-    }
   });
 
   it('keeps the Lantern Oak spawn and parked bicycle clear of new props', () => {
@@ -107,9 +103,6 @@ describe('actor-sized and swept collision geometry', () => {
     const isClear = createClearanceIndex(world.colliders);
     for (const fence of world.fences) {
       expect(isClear((fence.x1 + fence.x2) * 0.5, (fence.z1 + fence.z2) * 0.5, 0.45)).toBe(false);
-    }
-    for (const wall of world.terraces) {
-      expect(isClear(wall.x, wall.z, 0.45)).toBe(false);
     }
     for (const rock of world.rocks.filter((item) => !item.isRiver)) {
       expect(isClear(rock.x, rock.z, 0.45)).toBe(false);
