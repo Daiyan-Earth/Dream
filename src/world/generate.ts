@@ -1190,16 +1190,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       cropKind: cropKinds[i % cropKinds.length],
     };
     terraces.push(terrace);
-    // Match the visible retaining wall (BoxGeometry(length, height + 1, 0.9)).
-    colliders.push({
-      kind: 'box',
-      x: terrace.x,
-      z: terrace.z,
-      halfW: terrace.length * 0.5,
-      halfD: 0.5,
-      yaw: terrace.yaw,
-      label: 'terrace_wall',
-    });
+    // Terrace wall collision is deferred until its layout is split around the traversable road corridor.
   }
 
   // Seats / resting spots (6+ across valley, each with clear exit and scenic framing!).
