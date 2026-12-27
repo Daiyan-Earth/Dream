@@ -1,11 +1,12 @@
+import { REGRESSION_SEEDS, type WorldSpec } from "../src/types";
 import { describe, expect, it } from 'vitest';
 import { generateWorld, validateWorld } from '../src/world/generate';
 import { createClearanceIndex } from '../src/world/clearance';
 import { PaintedValleyEngine } from '../src/game/engine';
 
 // Isolate the actual fixed-step bicycle logic from browser-only setup.
-function ride() {
-  const world = generateWorld(2718);
+function ride(seed = 2718) {
+  const world = generateWorld(seed);
   const rider = Object.create(PaintedValleyEngine.prototype);
   Object.assign(rider, {
     world, obstacleFree: createClearanceIndex(world.colliders), audio: {unlock() {}},
@@ -42,4 +43,28 @@ describe('first ride', () => {
     w.colliders.push({kind:'circle',radius:2,x:p.x,z:p.z});
     expect(validateWorld(w).valid).toBe(false);
   });
+});
+
+// Steer with only the normal analog inputs. No teleports or bypassed colliders.
+it.each(REGRESSION_SEEDS)('rides the opening route across Stonebow on seed %s', (seed) => {
+  const r = ride(seed);
+  const w: WorldSpec = r.world;
+  const path = ['oak_to_bridge','bridge_to_mill'].flatMap(id=>w.roads.find(e=>e.id===id)!.points);
+  const bike = r.bike;
+  const distance = (p: {x:number,z:number}) => Math.hypot(bike.x-p.x,bike.z-p.z);
+  let closest = 0, crossed = false;
+  for (let frame=0; frame<60*65 && distance(path.at(-1)!)>1.4; frame++) {
+    while (closest+1<path.length && distance(path[closest+1])<=distance(path[closest])) closest++;
+    let target=closest;
+    while (target+1<path.length && distance(path[target])<4.5) target++;
+    const p=path[target];
+    const delta=Math.atan2(p.x-bike.x,p.z-bike.z)-bike.yaw;
+    const turn=Math.atan2(Math.sin(delta),Math.cos(delta));
+    const right=Math.max(-1,Math.min(1,-turn*2.2));
+    r.stepBicycle(1/60,{forward:bike.speed<5.5 ? 1 : 0, right});
+    if (distance(w.bridges[0])<1.5 && bike.y>w.bridges[0].riverY+0.5) crossed=true;
+  }
+  expect(crossed).toBe(true);
+  expect(distance(path.at(-1)!)).toBeLessThanOrEqual(1.4);
+  expect(r.traveler.mode).toBe('bike');
 });
