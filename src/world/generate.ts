@@ -1360,6 +1360,17 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     },
   ];
 
+  // Signposts are solid props; cairns use a slightly wider base footprint.
+  signposts.forEach((sign) => {
+    colliders.push({
+      kind: 'circle',
+      x: sign.x,
+      z: sign.z,
+      radius: sign.motif === 'cairn' ? 0.62 : 0.24,
+      label: `signpost:${sign.id}`,
+    });
+  });
+
   // Trees — hero leaning oak first, then clustered groves by biome while preserving opening sightline!
   const tRng = createStream(GENERATOR_VERSION, seed, 'trees');
   const trees: TreeRecord[] = [];
@@ -1583,6 +1594,17 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       isRiver: false,
     });
   }
+
+  // Boulders and river stones are solid; use their horizontal footprint, not visual height.
+  rocks.forEach((rock) => {
+    colliders.push({
+      kind: 'circle',
+      x: rock.x,
+      z: rock.z,
+      radius: Math.max(rock.scaleX, rock.scaleZ) * 0.58,
+      label: rock.isRiver ? 'river_rock' : 'boulder',
+    });
+  });
 
   // Spawn & parked bicycle right beside the fence at Lantern Oak!
   const spawnX = lmDefs.lantern_oak.x;
