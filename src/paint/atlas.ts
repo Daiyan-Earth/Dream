@@ -106,19 +106,19 @@ function drawLeafDab(
   const cx = x + w * 0.5;
   const cy = y + h * 0.5;
   // Lush fuller Ghibli-style overlapping scalloped leaf cloud silhouette
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 126; i++) {
     const a2 = rng.range(0, Math.PI * 2);
-    const rad = Math.sqrt(rng.next()) * w * 0.28;
+    const rad = Math.sqrt(rng.next()) * w * 0.39;
     const ox = cx + Math.cos(a2) * rad;
     const oy = cy + Math.sin(a2) * rad * 0.84;
     const ang = a2 * 0.35 + rng.range(-0.6, 0.6);
-    const rx = w * rng.range(0.11, 0.21);
-    const ry = h * rng.range(0.085, 0.16);
+    const rx = w * rng.range(0.045, 0.127);
+    const ry = h * rng.range(0.024, 0.080);
     ctx.save();
     ctx.translate(ox, oy);
     ctx.rotate(ang);
     const cov = Math.round(rng.range(210, 255));
-    const strk = Math.round(rng.range(110, 245));
+    const strk = Math.round(rng.range(24, 255));
     const rel = Math.round(100 + (1 - (oy - y) / h) * 140 + rng.range(-20, 20));
     ctx.fillStyle = `rgb(${cov}, ${strk}, ${Math.min(255, Math.max(0, rel))})`;
     ctx.beginPath();
@@ -127,16 +127,10 @@ function drawLeafDab(
     ctx.quadraticCurveTo(0, ry * 1.45, -rx, 0);
     ctx.closePath();
     ctx.fill();
+    ctx.fillStyle = 'rgb(240,222,244)';
+    ctx.fillRect(-rx*0.58,-ry*0.38,rx*1.14,1.6);
     ctx.restore();
   }
-  // Sunlit crown impasto highlight arcs
-  ctx.strokeStyle = 'rgb(255, 248, 255)';
-  ctx.lineWidth = 5.5;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(cx - w * 0.2, cy - h * 0.16);
-  ctx.quadraticCurveTo(cx, cy - h * 0.24, cx + w * 0.22, cy - h * 0.12);
-  ctx.stroke();
 }
 
 function drawGrassCluster(
@@ -150,19 +144,19 @@ function drawGrassCluster(
   const rng = createStream(1, seed, 'grass_cluster');
   const baseY = y + h * 0.99;
   // Lush layered fan of 21 curved tapered alpine grass blades (dense low cushion + graceful sweeping tips)
-  const blades = 21;
+  const blades = 15;
   for (let i = 0; i < blades; i++) {
     const isShort = i % 3 === 1;
     const u = (i / (blades - 1)) * 2 - 1;
     const bx = x + w * (0.5 + u * 0.42) + rng.range(-5, 5);
-    const lean = u * w * rng.range(0.14, 0.34) + rng.range(-14, 14);
+    const lean = u * w * rng.range(0.08, 0.19) + rng.range(-15, 28);
     const tipX = bx + lean;
     const tipY = isShort
       ? y + h * rng.range(0.32, 0.56) + Math.abs(u) * h * 0.08
       : y + h * rng.range(0.03, 0.30) + Math.abs(u) * h * 0.1;
     const midX = bx + lean * 0.34 + rng.range(-6, 6);
     const midY = (baseY + tipY) * 0.52;
-    const halfBase = isShort ? rng.range(5.2, 8.2) : rng.range(3.8, 6.6);
+    const halfBase = isShort ? rng.range(6, 10) : rng.range(4, 9);
 
     const cov = 254;
     const strk = Math.round(95 + (i / blades) * 150);
@@ -170,7 +164,8 @@ function drawGrassCluster(
     ctx.fillStyle = `rgb(${cov}, ${strk}, ${Math.min(255, rel)})`;
     ctx.beginPath();
     ctx.moveTo(bx - halfBase, baseY);
-    ctx.quadraticCurveTo(midX - halfBase * 0.38, midY, tipX, tipY);
+    ctx.quadraticCurveTo(midX - halfBase, midY, tipX - 2, tipY);
+    ctx.lineTo(tipX + halfBase*0.4,tipY+3);
     ctx.quadraticCurveTo(midX + halfBase * 0.38, midY, bx + halfBase, baseY);
     ctx.closePath();
     ctx.fill();

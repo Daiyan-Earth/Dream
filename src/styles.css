@@ -520,3 +520,40 @@ select:focus-visible {
   background: #fffdf8;
   box-shadow: var(--shadow);
 }
+
+/* Keep the touch recovery control. On desktop, leave a clean camera view
+   until the pointer or keyboard focus returns to the corner. */
+@media (hover: hover) and (pointer: fine) {
+  .pv-restore-ui:not(:hover):not(:focus-visible) { opacity: 0; }
+}
+
+.pv-touch-btn { touch-action: none; user-select: none; }
+.pv-touch-btn:active { background: var(--paper-solid); }
+@media (max-height: 460px) and (orientation: landscape) {
+  .pv-touch-buttons { display: grid; grid-template-columns: repeat(2, auto); }
+}
+
+/* Shared-world actions remain available without covering the compass. */
+details.pv-preview-banner {
+  display: block;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  z-index: 2;
+}
+.pv-preview-banner summary { cursor: pointer; }
+.pv-preview-banner .pv-btn { display: block; width: 100%; margin-top: 8px; }
+details.pv-preview-playing { padding: 7px 12px; font-size: 0.78rem; }
+.pv-preview-playing[open] ~ .pv-landmark-banner { visibility: hidden; }
+@media (max-width: 570px) {
+  details.pv-preview-playing {
+    top: max(56px, calc(env(safe-area-inset-top) + 42px));
+    left: max(16px, env(safe-area-inset-left));
+    transform: none;
+  }
+  .pv-preview-playing ~ .pv-landmark-banner { top: max(98px, calc(env(safe-area-inset-top) + 84px)); width: max-content; max-width: 94vw; }
+  .pv-hud-btn, .pv-compass { padding-inline: 8px; }
+  .pv-prompt { bottom: 166px; font-size: 0.75rem; }
+}
+@media (pointer: coarse) {
+  .pv-prompt.pv-key-hint { display: none; }
+}

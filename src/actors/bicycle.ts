@@ -1,3 +1,4 @@
+import { crank } from './contact';
 import * as THREE from 'three';
 import { BikeState } from '../types';
 import { PaintTextures } from '../paint/atlas';
@@ -64,7 +65,7 @@ export function createBicycleRig(
 
   const rearAxle = new THREE.Vector3(0, BIKE_WHEEL_RADIUS, -BIKE_WHEELBASE * 0.5);
   const frontAxle = new THREE.Vector3(0, BIKE_WHEEL_RADIUS, BIKE_WHEELBASE * 0.5);
-  const bb = new THREE.Vector3(0, 0.3, -0.06);
+  const bb = new THREE.Vector3(0, crank.y, crank.z);
   const seatCluster = new THREE.Vector3(0, 0.82, -0.22);
   const headBottom = new THREE.Vector3(0, 0.72, 0.38);
   const headTop = new THREE.Vector3(0, 0.92, 0.33);
@@ -142,13 +143,15 @@ export function createBicycleRig(
   chainring.rotation.z = Math.PI / 2;
   chainring.position.x = 0.06;
   crankPivot.add(chainring);
+  const pedals: THREE.Mesh[] = [];
 
   for (const side of [-1, 1]) {
     const arm = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.012, 0.14, 4, 6)), rimMat);
     arm.position.set(side * 0.085, side * 0.08, 0);
     crankPivot.add(arm);
     const pedal = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 0.024, 0.068)), tireMat);
-    pedal.position.set(side * 0.135, side * 0.16, 0);
+    pedal.position.set(side * crank.x, side * crank.radius, 0);
+    pedals.push(pedal);
     crankPivot.add(pedal);
   }
   bodyTilt.add(crankPivot);
@@ -269,25 +272,19 @@ export function createBicycleRig(
   lampLens.position.set(0, -0.17, 0.304);
   forkPivot.add(lampLens);
 
-  // Subtle warm forward light cone radiating from dynamo headlamp on dark evenings & nights
-  const beamGeo = track(new THREE.ConeGeometry(1.15, 4.8, 16, 1, true));
-  beamGeo.translate(0, -2.4, 0);
-  beamGeo.rotateX(-Math.PI * 0.56);
-  const beamMat = track(
-    new THREE.MeshBasicMaterial({
-      color: 0xffd282,
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    }),
-  );
-  const lampBeam = new THREE.Mesh(beamGeo, beamMat);
-  lampBeam.position.set(0, -0.17, 0.32);
-  lampBeam.renderOrder = 3;
-  forkPivot.add(lampBeam);
-
+  // Curved enamel guards stay attached to the frame as wheels spin.
+  const guardGeo = track(new THREE.TorusGeometry(BIKE_WHEEL_RADIUS+0.047,0.026,6,24,Math.PI*0.95));
+  for (const front of [true,false]) {
+    const guard = new THREE.Mesh(guardGeo,frameMat);
+    guard.rotation.y = Math.PI/2;
+    if (front) {
+      guard.position.set(0,-0.57,0.21);
+      forkPivot.add(guard);
+    } else {
+      guard.position.copy(rearAxle);
+      bodyTilt.add(guard);
+    }
+  }
   const frontWheel = makeWheel();
   frontWheel.position.set(0, -0.57, 0.21);
   forkPivot.add(frontWheel);
@@ -321,11 +318,11 @@ export function createBicycleRig(
     rearWheel.rotation.x = state.wheelAngle;
     frontWheel.rotation.x = state.wheelAngle;
     crankPivot.rotation.x = state.pedalAngle;
+    for (const pedal of pedals) pedal.rotation.x = -state.pedalAngle;
 
     lampLens.visible = true;
     lampMat.uniforms.uEmissiveNight.value = lanternLevel > 0.08 ? 0.95 : 0.05;
-    lampBeam.visible = lanternLevel > 0.08;
-    beamMat.opacity = lanternLevel * 0.13;
+
     bell.position.y = 0.14 + (state.bellTimer > 0 ? Math.sin(state.bellTimer * 60) * 0.008 : 0);
   };
 

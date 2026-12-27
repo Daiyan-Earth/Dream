@@ -1,3 +1,4 @@
+import { createClearanceIndex } from '../world/clearance';
 import * as THREE from 'three';
 import {
   BikeState,
@@ -193,6 +194,8 @@ export class PaintedValleyEngine {
   private keys = new Set<string>();
   private touchMove = { x: 0, y: 0 };
   private touchRun = false;
+  private touchBrake = false;
+  private presetReturn: EnvironmentState | null = null;
   private pointerOrbit = { active: false, lastX: 0, lastY: 0, pointerId: -1 };
   private pendingOrbitX = 0;
   private pendingOrbitY = 0;
@@ -202,6 +205,9 @@ export class PaintedValleyEngine {
   private frameId = 0;
   private disposed = false;
   private lastTime = 0;
+  private obstacleFree!: ReturnType<typeof createClearanceIndex>;
+  private stoppingToPark = false;
+  private parkBlocked = false;
   private accumulator = 0;
   private saveTimer = 0;
   private hudTimer = 0;
@@ -277,6 +283,7 @@ export class PaintedValleyEngine {
     if (options?.sharePreview) {
       this.isPreview = true;
       this.env.season = options.sharePreview.season;
+      this.env.weather = defaultWeatherForSeason(this.env.season);
       this.env.hour = options.sharePreview.hour;
     }
     this.loadWorld(initialSeed, true);
@@ -350,6 +357,8 @@ export class PaintedValleyEngine {
   private loadWorld(seed: number, resetActors: boolean) {
     const cleanSeed = normalizeSeed(seed);
     this.world = generateWorld(cleanSeed);
+    this.obstacleFree = createClearanceIndex(this.world.colliders);
+    this.stoppingToPark = this.parkBlocked = false;
     this.presets = buildCameraPresets(this.world);
 
     if (this.worldVisuals) {
@@ -399,7 +408,7 @@ export class PaintedValleyEngine {
         z: this.world.initialBike.z,
         yaw: this.world.initialBike.yaw,
       };
-      this.activePreset = null;
+      this.leaveScenicView();
       this.snapCameraOpening();
     }
 
@@ -411,6 +420,7 @@ export class PaintedValleyEngine {
   }
 
   private applySaveGame(save: SaveGame) {
+    this.leaveScenicView();
     this.settings = { ...DEFAULT_SETTINGS, ...save.settings };
     this.applyQualityPixelRatio(this.settings.quality);
     this.env.season = save.environment.season;
@@ -572,6 +582,7 @@ export class PaintedValleyEngine {
 
   private clearInputs = () => {
     this.keys.clear();
+    this.touchBrake = false;
     this.touchMove.x = 0;
     this.touchMove.y = 0;
     this.pointerOrbit.active = false;
@@ -603,11 +614,12 @@ export class PaintedValleyEngine {
       return;
     }
     if (code === 'KeyH' && !e.repeat) {
-      this.uiHidden = !this.uiHidden;
-      this.emitHud();
+      this.toggleUiHidden();
       return;
     }
     if (this.paused) return;
+    if (this.activePreset && ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowRight','ArrowDown'].includes(code)) this.recenterCamera();
+    if (this.activePreset && ['KeyB','KeyE','KeyF'].includes(code)) return;
 
     if (!e.repeat && !this.keys.has(code)) {
       if (code === 'KeyE') this.triggerSitOrStand();
@@ -677,6 +689,17 @@ export class PaintedValleyEngine {
     this.releasePresetToOrbit();
   };
 
+  private leaveScenicView() {
+    this.activePreset = null;
+    const saved = this.presetReturn;
+    if (!saved) return;
+    this.presetReturn = null;
+    // Keep animation time continuous while restoring the player's calendar.
+    this.env = { ...saved, elapsed: this.env.elapsed };
+    this.worldVisuals?.updateSeasonColors(this.env.season);
+    this.updateUniformsFromLighting();
+  }
+
   private releasePresetToOrbit() {
     if (!this.activePreset) return;
     const preset = this.presets.find((p) => p.id === this.activePreset);
@@ -695,7 +718,7 @@ export class PaintedValleyEngine {
         this.camDist = clamp(dist, 2.8, 12.5);
       }
     }
-    this.activePreset = null;
+    this.leaveScenicView();
   }
 
   // --- Public API for UI & Controls ---
@@ -704,7 +727,7 @@ export class PaintedValleyEngine {
     this.audio.unlock(this.settings);
     this.entered = true;
     this.paused = false;
-    this.activePreset = null;
+    this.leaveScenicView();
     // Sync camera angles to opening frame so first mouse drag/WASD never snaps
     this.camCurTarget.set(this.traveler.x, this.traveler.y + 1.45, this.traveler.z);
     this.camCurLook.copy(this.camCurTarget);
@@ -718,6 +741,7 @@ export class PaintedValleyEngine {
   }
 
   toggleUiHidden() {
+    this.clearInputs();
     this.uiHidden = !this.uiHidden;
     this.emitHud();
   }
@@ -728,12 +752,16 @@ export class PaintedValleyEngine {
     if (Math.hypot(x, y) > 0.1) this.audio.unlock(this.settings);
   }
 
+  setTouchBrake(held: boolean) {
+    this.touchBrake = held;
+  }
+
   toggleTouchRun() {
     this.touchRun = !this.touchRun;
   }
 
   recenterCamera() {
-    this.activePreset = null;
+    this.leaveScenicView();
     this.manualOrbitTimer = 0;
     // Align behind traveler facing direction
     this.camYaw = this.traveler.yaw + Math.PI;
@@ -746,22 +774,22 @@ export class PaintedValleyEngine {
   }
 
   applyCameraPreset(id: CameraPreset['id'] | null) {
-    this.activePreset = id;
+    this.clearInputs();
     if (!id) {
       this.recenterCamera();
       return;
     }
     const preset = this.presets.find((p) => p.id === id);
     if (!preset) return;
+    this.presetReturn ??= { ...this.env };
+    this.activePreset = id;
     if (preset.season && preset.season !== this.env.season) {
       this.setSeason(preset.season);
     }
     if (typeof preset.hour === 'number') {
       this.env.hour = preset.hour;
     }
-    if (typeof preset.aurora === 'boolean') {
-      this.env.auroraPreview = preset.aurora;
-    }
+    this.env.auroraPreview = preset.aurora ?? false;
     this.camCurPos.set(preset.position.x, preset.position.y, preset.position.z);
     this.camCurTarget.set(preset.target.x, preset.target.y, preset.target.z);
     this.camCurLook.copy(this.camCurTarget);
@@ -822,6 +850,7 @@ export class PaintedValleyEngine {
   }
 
   startNewSeed(seedInput: number | string) {
+    this.leaveScenicView();
     this.isPreview = false;
     this.currentLandmarkId = null;
     this.landmarkBannerTimer = 0;
@@ -831,6 +860,7 @@ export class PaintedValleyEngine {
   }
 
   keepPreviewValley() {
+    this.leaveScenicView();
     this.isPreview = false;
     this.backupSave = null;
     this.emitHud();
@@ -838,6 +868,7 @@ export class PaintedValleyEngine {
   }
 
   returnToSavedValley() {
+    this.leaveScenicView();
     this.isPreview = false;
     if (this.backupSave) {
       this.applySaveGame(this.backupSave);
@@ -867,9 +898,10 @@ export class PaintedValleyEngine {
     this.traveler.vx = 0;
     this.traveler.vz = 0;
     this.traveler.speed = 0;
+    this.stoppingToPark = this.parkBlocked = false;
     this.bike.mounted = false;
     this.bike.speed = 0;
-    this.activePreset = null;
+    this.leaveScenicView();
     this.emitHud();
   }
 
@@ -892,6 +924,7 @@ export class PaintedValleyEngine {
     this.bike.y = this.world.surfaceHeightAt(tx, tz);
     this.bike.yaw = this.traveler.yaw;
     this.bike.speed = 0;
+    this.stoppingToPark = this.parkBlocked = false;
     this.bike.mounted = false;
     if (this.traveler.mode === 'bike') {
       this.traveler.mode = 'foot';
@@ -910,7 +943,7 @@ export class PaintedValleyEngine {
         this.traveler.z = seat.exitZ;
         this.traveler.y = this.world.surfaceHeightAt(seat.exitX, seat.exitZ);
       }
-      this.activePreset = null;
+      this.leaveScenicView();
       this.emitHud();
       void this.saveNow();
       return;
@@ -929,7 +962,7 @@ export class PaintedValleyEngine {
     this.traveler.speed = 0;
     this.traveler.vx = 0;
     this.traveler.vz = 0;
-    this.activePreset = null;
+    this.leaveScenicView();
 
     // Frame the scenic view cleanly from behind the bench!
     const fx = Math.sin(seat.facingYaw);
@@ -944,23 +977,11 @@ export class PaintedValleyEngine {
   triggerMountOrDismount() {
     this.audio.unlock(this.settings);
     if (this.traveler.mode === 'bike') {
-      // Allow dismounting cleanly when slow; apply gentle brake stop if moving.
-      if (Math.abs(this.bike.speed) > 2.6) {
-        this.bike.speed *= 0.45;
+      if (Math.abs(this.bike.speed) > 0.25) {
+        this.stoppingToPark = true;
+        return;
       }
-      this.bike.speed = 0;
-      this.bike.mounted = false;
-      this.traveler.mode = 'foot';
-      const rightX = Math.cos(this.bike.yaw);
-      const rightZ = -Math.sin(this.bike.yaw);
-      const leftX = this.bike.x - rightX * 0.95;
-      const leftZ = this.bike.z - rightZ * 0.95;
-      this.traveler.x = this.isPositionClear(leftX, leftZ) ? leftX : this.bike.x + rightX * 0.95;
-      this.traveler.z = this.isPositionClear(leftX, leftZ) ? leftZ : this.bike.z + rightZ * 0.95;
-      this.traveler.y = this.world.surfaceHeightAt(this.traveler.x, this.traveler.z);
-      this.traveler.yaw = this.bike.yaw;
-      this.emitHud();
-      void this.saveNow();
+      this.finishParking();
       return;
     }
 
@@ -976,6 +997,28 @@ export class PaintedValleyEngine {
       this.emitHud();
       void this.saveNow();
     }
+  }
+
+  private finishParking() {
+    this.stoppingToPark = false;
+    const b = this.bike;
+    b.speed = b.leanAngle = 0;
+    b.pedaling = false;
+    for (const side of [-0.95, 0.95]) {
+      const x = b.x + Math.cos(b.yaw) * side;
+      const z = b.z - Math.sin(b.yaw) * side;
+      if (!this.isPositionClear(x,z)) continue;
+      const y = this.world.surfaceHeightAt(x,z);
+      if (Math.abs(y - b.y) > 0.45) continue;
+      b.mounted = false;
+      this.parkBlocked = false;
+      Object.assign(this.traveler, { mode: 'foot', x, y, z, yaw: b.yaw, speed: 0, vx: 0, vz: 0 });
+      this.emitHud();
+      void this.saveNow();
+      return;
+    }
+    this.parkBlocked = true;
+    this.emitHud();
   }
 
   triggerBell() {
@@ -1004,21 +1047,7 @@ export class PaintedValleyEngine {
     if (Math.abs(x) > this.world.halfSize - 18 || Math.abs(z) > this.world.halfSize - 18) return false;
     if (!this.world.isWalkableWater(x, z)) return false;
 
-    // Simple radius clearance against trees, buildings, fountain, cabin
-    for (const c of this.world.colliders) {
-      if (c.kind === 'circle') {
-        if (Math.hypot(x - c.x, z - c.z) < (c.radius ?? 0.5) + 0.45) return false;
-      } else {
-        const dx = x - c.x;
-        const dz = z - c.z;
-        const cos = Math.cos(-(c.yaw ?? 0));
-        const sin = Math.sin(-(c.yaw ?? 0));
-        const lx = Math.abs(dx * cos - dz * sin);
-        const lz = Math.abs(dx * sin + dz * cos);
-        if (lx < (c.halfW ?? 2) + 0.45 && lz < (c.halfD ?? 2) + 0.45) return false;
-      }
-    }
-    return true;
+    return this.obstacleFree(x, z);
   }
 
   private resolveMove(curX: number, curZ: number, nextX: number, nextZ: number): { x: number; z: number } {
@@ -1051,7 +1080,7 @@ export class PaintedValleyEngine {
       forward,
       right,
       run: this.settings.runToggle ? this.touchRun : runKey || this.touchRun,
-      brake: this.keys.has('Space'),
+      brake: this.touchBrake || this.keys.has('Space'),
       orbitDX,
       orbitDY,
       zoomDelta,
@@ -1076,14 +1105,17 @@ export class PaintedValleyEngine {
   }
 
   private stepSimulation(dt: number, input: InputState) {
+    if (this.paused) return;
     // 1. Advance environment clock & season colors
     const { seasonChanged } = advanceClock(this.env, dt);
     if (seasonChanged) {
+      this.env.weather = defaultWeatherForSeason(this.env.season);
       this.worldVisuals?.updateSeasonColors(this.env.season);
     }
 
     // 3. Movement by active travel mode
-    if (this.entered && !this.paused) {
+    if (this.activePreset && (Math.abs(input.forward)+Math.abs(input.right)>0.1)) this.recenterCamera();
+    if (this.entered && !this.activePreset) {
       if (this.traveler.mode === 'sitting') {
         // Movement input cleanly stands up!
         if (Math.abs(input.forward) > 0.35 || Math.abs(input.right) > 0.35) {
@@ -1131,9 +1163,9 @@ export class PaintedValleyEngine {
       this.env.hour,
       this.env.season,
       this.env.weather,
-      this.traveler.x,
-      this.traveler.y,
-      this.traveler.z,
+      this.activePreset ? this.camera.position.x : this.traveler.x,
+      this.activePreset ? this.camera.position.y : this.traveler.y,
+      this.activePreset ? this.camera.position.z : this.traveler.z,
     );
 
     if (this.worldVisuals) {
@@ -1225,6 +1257,8 @@ export class PaintedValleyEngine {
 
   private stepBicycle(dt: number, input: InputState) {
     const b = this.bike;
+    if (this.stoppingToPark) input = { ...input, brake: true, forward: 0, right: 0 };
+    if (input.forward) this.parkBlocked = false;
     b.pedaling = input.forward > 0.05 && !input.brake;
     b.braking = input.forward < -0.05 || input.brake;
 
@@ -1255,7 +1289,10 @@ export class PaintedValleyEngine {
       accel -= (b.speed > 0.2 ? 10.0 : 2.6) * Math.abs(input.forward);
     }
 
-    b.speed = clamp(b.speed + accel * dt, -2.0, 11.2);
+    b.speed = this.stoppingToPark
+      ? Math.sign(b.speed) * Math.max(0, Math.abs(b.speed) - 9 * dt)
+      : clamp(b.speed + accel * dt, -2.0, 11.2);
+    if (this.stoppingToPark && !b.speed) return this.finishParking();
     if (!b.pedaling && !b.braking && Math.abs(b.speed) < 0.08 && Math.abs(slope) < 0.03) {
       b.speed = 0;
     }
@@ -1295,8 +1332,8 @@ export class PaintedValleyEngine {
     // Keep wheels cleanly above terrain mesh chords across convex slopes & bridge approaches
     b.y = Math.max(hCenter, (hF2 + hR2) * 0.5) + 0.025;
 
-    b.wheelAngle += (b.speed * dt) / BIKE_WHEEL_RADIUS;
-    if (b.pedaling) b.pedalAngle += dt * (2.6 + b.speed * 0.72);
+    b.wheelAngle += (Math.sign(b.speed) * moved) / BIKE_WHEEL_RADIUS;
+    if (b.pedaling) b.pedalAngle += moved / (BIKE_WHEEL_RADIUS * 2.65);
     if (b.bellTimer > 0) b.bellTimer -= dt;
 
     // Lock traveler to bike saddle
@@ -1340,7 +1377,11 @@ export class PaintedValleyEngine {
     const lanternX = this.traveler.x - cosY * 0.26 + sinY * 0.34;
     const lanternZ = this.traveler.z + sinY * 0.26 + cosY * 0.34;
     const lanternY = this.traveler.y + 0.98;
-    u.uLanternPos.value.set(lanternX, lanternY, lanternZ);
+    if (this.traveler.mode === 'bike') {
+      const aim = this.bike.yaw + this.bike.steerAngle;
+      const x = this.bike.x + 3.6 * Math.sin(aim), z = this.bike.z + 3.6 * Math.cos(aim);
+      u.uLanternPos.value.set(x, this.world.surfaceHeightAt(x,z) + 1.4, z);
+    } else u.uLanternPos.value.set(lanternX, lanternY, lanternZ);
   }
 
   private updateCamera(dt: number) {
@@ -1445,7 +1486,8 @@ export class PaintedValleyEngine {
   private tick() {
     if (this.disposed) return;
     const now = performance.now();
-    const rawDt = Math.min(0.1, Math.max(0.001, (now - this.lastTime) / 1000));
+    const frameTime = Math.max(0.001, (now - this.lastTime) / 1000);
+    const rawDt = Math.min(0.1, frameTime);
     this.lastTime = now;
 
     // Read & apply camera orbit/zoom EVERY frame immediately (never trapped behind fixed 60 Hz accumulator!)
@@ -1470,18 +1512,20 @@ export class PaintedValleyEngine {
       this.lighting.lanternLevel,
       this.bike.steerAngle,
       this.bike.leanAngle,
+      this.bike.pitch,
     );
     this.bikeRig.updateVisual(this.bike, this.lighting.lanternLevel);
     this.updateCamera(rawDt);
 
     if (this.worldVisuals) {
+      this.worldVisuals.updateView(this.camera.position);
       this.worldVisuals.skyMesh.position.copy(this.camera.position);
     }
 
     this.renderer.render(this.scene, this.camera);
 
     // Immediate HUD push when prompt/banner state flips; throttled refresh for clock/compass/fps
-    this.fpsAccum += rawDt;
+    this.fpsAccum += frameTime;
     this.fpsFrames += 1;
     this.hudTimer += rawDt;
     const bannerVisible = this.landmarkBannerTimer > 0 && this.currentLandmarkId !== null;
@@ -1519,7 +1563,7 @@ export class PaintedValleyEngine {
     if (this.traveler.mode === 'sitting') {
       contextPrompt = 'E · Stand up';
     } else if (this.traveler.mode === 'bike') {
-      contextPrompt = 'B · Dismount  ·  F · Ring bell';
+      contextPrompt = this.parkBlocked ? 'No room to park · Move to a clear spot' : this.stoppingToPark ? 'Braking…' : 'B · Dismount  ·  F · Ring bell';
     } else if (nearSeat) {
       contextPrompt = `E · Sit at ${nearSeat.label}`;
     } else if (nearBike) {
@@ -1550,12 +1594,12 @@ export class PaintedValleyEngine {
       mode: this.traveler.mode,
       speed: this.traveler.speed,
       headingDeg,
-      landmarkName: this.landmarkBannerTimer > 0 && lm ? lm.name : null,
-      landmarkSubtitle: this.landmarkBannerTimer > 0 && lm ? lm.subtitle : null,
-      contextPrompt,
-      canSit: this.traveler.mode === 'sitting' || nearSeat !== null,
-      canMount: this.traveler.mode === 'bike' || nearBike,
-      canRingBell: this.traveler.mode === 'bike',
+      landmarkName: !this.activePreset && this.landmarkBannerTimer > 0 && lm ? lm.name : null,
+      landmarkSubtitle: !this.activePreset && this.landmarkBannerTimer > 0 && lm ? lm.subtitle : null,
+      contextPrompt: this.activePreset ? null : contextPrompt,
+      canSit: !this.activePreset && (this.traveler.mode === 'sitting' || nearSeat !== null),
+      canMount: !this.activePreset && (this.traveler.mode === 'bike' || nearBike),
+      canRingBell: !this.activePreset && this.traveler.mode === 'bike',
       storageWarning: this.storageWarning,
       activePreset: this.activePreset,
       fps: this.currentFps,
@@ -1565,7 +1609,7 @@ export class PaintedValleyEngine {
   }
 
   async saveNow(): Promise<boolean> {
-    if (this.isPreview) return false;
+    if (this.isPreview || this.activePreset) return false;
     const save: SaveGame = {
       schemaVersion: SAVE_SCHEMA_VERSION,
       generatorVersion: GENERATOR_VERSION,

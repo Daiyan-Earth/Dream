@@ -1,3 +1,7 @@
+import { villageKit } from '../assets/village';
+import { woodlandSkeleton } from '../assets/woodland';
+import { buildMeadow } from '../assets/meadow';
+import { groundLayers, impasto } from '../assets/ground';
 import * as THREE from 'three';
 import {
   BridgeSpec,
@@ -53,6 +57,7 @@ export interface WorldVisuals {
   skyMesh: THREE.Mesh;
   animated: AnimatedWorldRefs;
   updateSeasonColors: (season: Season) => void;
+  updateView: (eye: THREE.Vector3) => void;
   updateQuality: (quality: QualityPreset) => void;
   dispose: () => void;
 }
@@ -241,7 +246,7 @@ function buildFacetedBoulderGeo(seed: number): THREE.BufferGeometry {
     }
     pos.setXYZ(i, v.x, v.y, v.z);
   }
-  const nonIdx = base.toNonIndexed();
+  const nonIdx = base.index ? base.toNonIndexed() : base.clone();
   base.dispose();
   nonIdx.computeVertexNormals();
   nonIdx.computeBoundingSphere();
@@ -258,8 +263,8 @@ function buildAlpineRidgeGeo(
   radiusZ: number,
   height: number,
 ): THREE.BufferGeometry {
-  const segsX = 28;
-  const segsZ = 20;
+  const segsX = 48;
+  const segsZ = 32;
   const geo = new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2, segsX, segsZ);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
@@ -271,19 +276,15 @@ function buildAlpineRidgeGeo(
     const z = pos.getZ(i);
     const nx = x / radiusX;
     const nz = z / radiusZ;
-    const r = Math.hypot(nx, nz);
-    // Smooth wide concave mountain skirt that sinks flush to y = 0 at perimeter
-    const falloff = Math.pow(Math.max(0, 1 - Math.min(1, r)), 1.55);
-
-    // Deterministic ridged alpine crest waves (identical at shared vertices -> zero tears!)
-    const ridgeA = 1 - Math.abs(Math.sin(nx * 2.1 + nz * 1.4 + ph1));
-    const ridgeB = 1 - Math.abs(Math.cos(nx * 3.7 - nz * 2.8 + ph2));
-    const ridgeC = 1 - Math.abs(Math.sin(nx * 6.3 + nz * 5.1 + ph1 * 1.7));
-    const crags = 0.52 + ridgeA * 0.34 + ridgeB * 0.22 + ridgeC * 0.10;
-
-    // Slight elongated saddle ridge shape
-    const spine = Math.exp(-Math.pow(nz * 1.25, 2));
-    const h = height * falloff * (0.68 + 0.32 * spine) * crags;
+    // Broad shoulders and an asymmetric ridge instead of one radial summit.
+    const flank = (1-Math.pow(Math.abs(nx),2.4))*(1-nz*nz);
+    const spine = nz + 0.18*Math.sin(nx*5+ph1) + nx*0.16;
+    const fold = (v:number) => 1 - Math.abs(Math.sin(v));
+    const ridge = fold(nx*4.2+spine*2.7+ph1);
+    const gullies = fold(nx*12-spine*5+ph2+ridge*1.5);
+    const crags = fold(nx*24+spine*8+ph1);
+    const h = height * Math.max(0,flank) *
+      (0.41 + 0.18*ridge + 0.075*gullies + 0.033*crags + 0.18*Math.exp(-spine*spine*9));
     pos.setY(i, h);
   }
   geo.computeVertexNormals();
@@ -563,7 +564,10 @@ export function buildWorldVisuals(
   terrainGeo.setAttribute('aShoreMask', new THREE.BufferAttribute(shoreMasks, 1));
   terrainGeo.computeVertexNormals();
 
-  const terrainMat = track(createPaintedTerrainMaterial(textures.brushGrain, uniforms));
+  const pigment = track(impasto(world.seed));
+  const layers = track(groundLayers(world));
+  const terrainMat = track(createPaintedTerrainMaterial(textures.brushGrain, uniforms, layers, pigment));
+  terrainMat.uniforms.uSquare.value.set(world.landmarks.mill_green.x,world.landmarks.mill_green.z);
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   group.add(terrainMesh);
 
@@ -578,13 +582,23 @@ export function buildWorldVisuals(
   waterMat.uniforms.uFallX.value = world.waterfall.x;
   waterMat.uniforms.uFallZ.value = world.waterfall.z;
 
+  const pondMat = track(createPaintedWaterMaterial(textures.brushGrain, uniforms));
+  pondMat.uniforms.uPond.value = 1;
+  pondMat.uniforms.uPondScale.value.set(1+3/world.pond.radiusX,1+3/world.pond.radiusZ);
+  for (const mat of [waterMat,pondMat]) {
+    mat.uniforms.uPigment.value = pigment;
+    mat.uniforms.uCanopy.value = layers;
+    const west = world.bridges[1];
+    mat.uniforms.uWest.value.set(west.x,west.z);
+  }
+
   group.add(trackAndReturn(buildWaterRibbon(world.river, waterMat, 1.8), track));
   group.add(trackAndReturn(buildWaterRibbon(world.outlet, waterMat, 1.4), track));
 
   const pondGeo = track(new THREE.CircleGeometry(1, 44));
   pondGeo.rotateX(-Math.PI / 2);
   pondGeo.scale(world.pond.radiusX + 3.0, 1, world.pond.radiusZ + 3.0);
-  const pondMesh = new THREE.Mesh(pondGeo, waterMat);
+  const pondMesh = new THREE.Mesh(pondGeo, pondMat);
   pondMesh.position.set(world.pond.x, world.pond.waterY, world.pond.z);
   group.add(pondMesh);
 
@@ -731,7 +745,7 @@ export function buildWorldVisuals(
     const peak = new THREE.Mesh(geo, mountainMat);
     peak.position.set(def.x + mRng.range(-12, 12), -24, def.z + mRng.range(-10, 10));
     peak.rotation.y = def.yaw;
-    group.add(peak);
+    staticGroup.add(peak);
   });
 
   // 5. BRIDGES (Stonebow Bridge & West Footbridge)
@@ -745,8 +759,8 @@ export function buildWorldVisuals(
     const deckMat = isStone ? stoneMat : woodMat;
     const railMat = isStone ? darkStoneMat : darkWoodMat;
     const totalHalf = b.length * 0.5 + b.approachLength;
-    const segLen = 2.0;
-    const steps = Math.ceil((totalHalf * 2) / segLen);
+    const steps = Math.ceil(totalHalf * 2 / 1.6);
+    const segLen = totalHalf * 2 / steps;
 
     // Arched deck planks / cobbles matching exact physics deckHeightAt!
     const plankGeo = track(new THREE.BoxGeometry(b.halfWidth * 2 + 0.5, 0.48, segLen + 0.15));
@@ -775,6 +789,11 @@ export function buildWorldVisuals(
             wall.position.set(side * (b.halfWidth + 0.12), h + 0.42, localZ);
             wall.rotation.x = pitch;
             bg.add(wall);
+            const coping = new THREE.Mesh(plankGeo,stoneMat);
+            coping.scale.set(0.13,0.31,0.9);
+            coping.position.set(wall.position.x,h+0.91,localZ);
+            coping.rotation.x=pitch;
+            bg.add(coping);
           } else if (i % 2 === 0) {
             const post = new THREE.Mesh(postGeo, railMat);
             post.position.set(side * (b.halfWidth + 0.08), h + 0.52, localZ);
@@ -793,19 +812,34 @@ export function buildWorldVisuals(
         bg.add(pier);
       }
 
-      // Stone arch fascia rib tucked cleanly UNDER the deck (zero floating hoop above parapet!)
-      const archCurveL = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, b.riverY - 0.5, -b.length * 0.44),
-        new THREE.Vector3(0, b.deckY - 1.35, -b.length * 0.22),
-        new THREE.Vector3(0, b.deckY - 0.62, 0),
-        new THREE.Vector3(0, b.deckY - 1.35, b.length * 0.22),
-        new THREE.Vector3(0, b.riverY - 0.5, b.length * 0.44),
-      ]);
-      const archRibGeo = track(new THREE.TubeGeometry(archCurveL, 18, 0.48, 6, false));
-      for (const side of [-1, 1]) {
-        const rib = new THREE.Mesh(archRibGeo, darkStoneMat);
-        rib.position.x = side * (b.halfWidth + 0.08);
-        bg.add(rib);
+      // Segmental masonry arch. Fill from the intrados to the deck rather
+      // than drawing a freestanding tube below it. Alternate projecting stones.
+      const span = b.length*0.44;
+      const underside = (z:number) => b.deckY-1.04-3.06*(z/span)**2;
+      const wedge = (z0:number,z1:number,y0:number,y1:number,top0:number,top1:number,
+                     width:number,x:number,mat:THREE.Material) => {
+        const shape = new THREE.Shape();
+        shape.moveTo(z0,y0);
+        shape.lineTo(z1,y1);
+        shape.lineTo(z1,top1);
+        shape.lineTo(z0,top0);
+        shape.closePath();
+        const geo = track(new THREE.ExtrudeGeometry(shape,{depth:width,bevelEnabled:false}));
+        geo.translate(0,0,-width/2);
+        geo.rotateY(-Math.PI/2);
+        const stone = new THREE.Mesh(geo,mat);
+        stone.position.x=x;
+        bg.add(stone);
+      };
+      for (let i=-10; i<=10; i++) {
+        const a=span*(i-0.5)/10.5, c=span*(i+0.5)/10.5;
+        const y0=underside(a), y1=underside(c);
+        wedge(a,c,y0,y1,b.deckY-0.04,b.deckY-0.04,b.halfWidth*2+0.32,0,darkStoneMat);
+        for(const side of [-1,1]){
+          const cap = i===0 ? 0.89 : 0.61;
+          wedge(a+0.018,c-0.018,y0-0.04,y1-0.04,y0+cap,y1+cap,0.36,side*(b.halfWidth+0.18),
+            i%3===0 ? cairnMat : stoneMat);
+        }
       }
 
       // Bridge end stone bollards with small warm lanterns!
@@ -823,6 +857,9 @@ export function buildWorldVisuals(
           const lantern = new THREE.Mesh(bulbGeo, lanternGlassMat);
           lantern.position.set(bx, by + 1.62, ez);
           bg.add(lantern);
+          const hood = new THREE.Mesh(track(new THREE.ConeGeometry(0.36,0.34,4)),ironMat);
+          hood.position.set(bx,by+1.97,ez);
+          bg.add(hood);
         }
       }
     } else {
@@ -889,12 +926,19 @@ export function buildWorldVisuals(
   world.bridges.forEach(buildBridge);
 
   // 6. BUILDINGS (Windmill, Bakery, Cottages, Shops, Fountain, Farmsteads, Lookout Cabin, Jetty)
+  const detailBuilding = villageKit(track);
+  const trim = {
+    timber:darkWoodMat, wood:woodMat, glass:windowGlowMat, iron:ironMat,
+    plaster:getSolidMat('limewash',0xffe2b4), gold:pennantMat,
+    red:getSolidMat('apple',0xb4442c), green:getSolidMat('sage',0x3f6846),
+  };
   const buildBuilding = (b: Building) => {
     const bg = new THREE.Group();
     bg.position.set(b.x, b.y, b.z);
     bg.rotation.y = b.yaw;
 
     if (b.kind === 'windmill') {
+      detailBuilding(bg,b,{...trim,trim:blueGateMat});
       // Hero octagonal stone-and-plaster windmill tower rising cleanly above the ridge!
       const plinthGeo = track(new THREE.CylinderGeometry(4.0, 4.7, 3.6, 8));
       const plinth = new THREE.Mesh(plinthGeo, stoneMat);
@@ -1014,6 +1058,7 @@ export function buildWorldVisuals(
     const roofMat = getSolidMat(`roof_${b.roofColor}`, b.roofColor, 0.45);
     const shutterMat = getSolidMat(`shutter_${b.shutterColor}`, b.shutterColor, 0.65);
 
+    detailBuilding(bg,b,{...trim,trim:shutterMat});
     // Deep stone plinth so buildings sit firmly into hillside slopes
     const plinth = new THREE.Mesh(track(new THREE.BoxGeometry(b.width + 0.32, 2.0, b.depth + 0.32)), stoneMat);
     plinth.position.y = -0.35;
@@ -1077,7 +1122,7 @@ export function buildWorldVisuals(
     const mulHGeo = track(new THREE.BoxGeometry(0.96, 0.06, 0.2));
     const boxGeo = track(new THREE.BoxGeometry(1.06, 0.24, 0.34));
     const leafBoxMat = getSolidMat('box_leaf', 0x4b7740, 0.9, { snowCap: true });
-    const bloomBoxMat = getSolidMat('box_bloom', b.variant % 2 === 0 ? 0xd96846 : 0xe9b64c, 1.2, { snowCap: false });
+    const bloomBoxMat = getSolidMat('box_bloom_'+(b.variant%2), b.variant % 2 === 0 ? 0xd96846 : 0xe9b64c, 1.2, { snowCap: false });
     const bloomDotGeo = track(new THREE.SphereGeometry(0.11, 6, 5));
 
     for (const sx of [-b.width * 0.28, b.width * 0.28]) {
@@ -1137,7 +1182,7 @@ export function buildWorldVisuals(
     if (b.hasStall) {
       const awnColor = b.kind === 'bakery' ? 0xb55336 : b.variant % 2 === 0 ? 0xd99b3c : 0x3b6e78;
       const awnMat = getSolidMat(`awn_${awnColor}`, awnColor, 0.7, { doubleSide: true });
-      const awning = new THREE.Mesh(track(new THREE.BoxGeometry(b.width * 0.72, 0.12, 2.2)), awnMat);
+      const awning = new THREE.Mesh(track(new THREE.BoxGeometry(b.width * 0.96, 0.12, 2.2)), awnMat);
       awning.position.set(0, 2.95, b.depth * 0.5 + 1.15);
       awning.rotation.x = 0.26;
       bg.add(awning);
@@ -1413,74 +1458,9 @@ export function buildWorldVisuals(
   const darkTrees = otherTrees.filter((t) => t.kind !== 'birch');
   const birchTrees = otherTrees.filter((t) => t.kind === 'birch');
 
-  const buildBranchingTrunkGeo = () => {
-    const parts: THREE.BufferGeometry[] = [];
-    // Flared buttress root + slightly curved tapered main trunk
-    const profile = [
-      new THREE.Vector2(1.42, 0.0),
-      new THREE.Vector2(1.06, 0.08),
-      new THREE.Vector2(0.84, 0.24),
-      new THREE.Vector2(0.72, 0.56),
-      new THREE.Vector2(0.52, 0.85),
-      new THREE.Vector2(0.28, 1.0),
-    ];
-    const main = new THREE.LatheGeometry(profile, 9);
-    parts.push(main.toNonIndexed());
-    main.dispose();
-
-    // 3 natural forked branches reaching up into the foliage crown
-    for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2 + 0.45;
-      const b = new THREE.CylinderGeometry(0.14, 0.34, 0.65, 6);
-      b.translate(0, 0.325, 0);
-      b.rotateZ(0.48 + (i % 2) * 0.14);
-      b.rotateY(a);
-      b.translate(Math.cos(a) * 0.12, 0.62 + (i % 2) * 0.08, Math.sin(a) * 0.12);
-      parts.push(b.toNonIndexed());
-      b.dispose();
-    }
-
-    const total = parts.reduce((sum, g) => sum + g.attributes.position.count, 0);
-    const pos = new Float32Array(total * 3);
-    const nrm = new Float32Array(total * 3);
-    const uv = new Float32Array(total * 2);
-    let po = 0;
-    let uo = 0;
-    for (const g of parts) {
-      pos.set(g.attributes.position.array as Float32Array, po);
-      nrm.set(g.attributes.normal.array as Float32Array, po);
-      uv.set(g.attributes.uv.array as Float32Array, uo);
-      po += g.attributes.position.array.length;
-      uo += g.attributes.uv.array.length;
-      g.dispose();
-    }
-    const merged = new THREE.BufferGeometry();
-    merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    merged.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-    merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    merged.computeBoundingSphere();
-    return merged;
-  };
-  const trunkGeo = track(buildBranchingTrunkGeo());
-
   const dummy = new THREE.Object3D();
-  const buildTrunkInstances = (list: typeof otherTrees, mat: THREE.Material) => {
-    if (list.length === 0) return;
-    const im = track(new THREE.InstancedMesh(trunkGeo, mat, list.length));
-    list.forEach((t, idx) => {
-      dummy.position.set(t.x, t.y - 0.35, t.z);
-      dummy.rotation.set(t.leanZ, t.yaw, -t.leanX);
-      const h = t.kind === 'spruce' ? t.height * 0.72 : t.height * 0.64;
-      dummy.scale.set(t.trunkRadius, h, t.trunkRadius);
-      dummy.updateMatrix();
-      im.setMatrixAt(idx, dummy.matrix);
-    });
-    im.instanceMatrix.needsUpdate = true;
-    im.computeBoundingSphere();
-    group.add(im);
-  };
-  buildTrunkInstances(darkTrees, barkMat);
-  buildTrunkInstances(birchTrees, birchBarkMat);
+  group.add(woodlandSkeleton(darkTrees, barkMat, track));
+  group.add(woodlandSkeleton(birchTrees, birchBarkMat, track));
 
   // Soft contact shadow discs under trees
   const shadowMat = track(
@@ -1543,7 +1523,9 @@ export function buildWorldVisuals(
     dummy.scale.set(sx, sy, 1);
     dummy.updateMatrix();
     pushMatrix(foliageMatrixData, dummy.matrix);
-    foliageRecords.push({ kind, colorSlot, treeColorOffset, seasonOffset });
+    // Individual dabs turn and drop on different days on the same tree.
+    const drop = (0.95 * fRng.next() + 0.05 * seasonOffset);
+    foliageRecords.push({ kind, colorSlot, treeColorOffset, seasonOffset:drop });
   };
 
   heroLeafData.forEach((d) => {
@@ -1578,20 +1560,20 @@ export function buildWorldVisuals(
   otherTrees.forEach((t) => {
     if (t.kind === 'spruce') {
       // Lush dense towering conifer whorls with full drooping evergreen needle boughs!
-      const whorls = quality === 'low' ? 9 : quality === 'high' ? 12 : 10;
+      const whorls = 11;
       for (let w = 0; w < whorls; w++) {
         const u = w / (whorls - 1); // 0 bottom -> 1 crown apex
-        const y = t.y + t.height * (0.17 + u * 0.77);
+        const y = t.y + t.height * (0.23 + u * 0.70);
         const branchCount = w === whorls - 1 ? 4 : w > whorls - 3 ? 5 : 6;
-        const whorlScale = (2.15 - u * 1.48) * Math.max(0.8, t.scale);
+        const whorlScale = (1.43 - u * 0.96) * Math.max(0.8, t.scale);
         const droop = 0.08 + (1 - u) * 0.30;
         const baseYaw = w * 0.92 + t.yaw;
         for (let b = 0; b < branchCount; b++) {
           const ang = baseYaw + (b / branchCount) * Math.PI * 2 + fRng.range(-0.14, 0.14);
           pushPineBough(
-            t.x + Math.cos(ang) * 0.14 * t.scale,
+            t.x + t.leanX * (y-t.y),
             y + fRng.range(-0.2, 0.2),
-            t.z + Math.sin(ang) * 0.14 * t.scale,
+            t.z + t.leanZ * (y-t.y),
             ang,
             droop,
             whorlScale * fRng.range(0.92, 1.15),
@@ -1601,7 +1583,7 @@ export function buildWorldVisuals(
         }
       }
     } else if (t.kind === 'orchard') {
-      const dabs = quality === 'low' ? 14 : 20;
+      const dabs = 22;
       for (let i = 0; i < dabs; i++) {
         const th = fRng.range(0, Math.PI * 2);
         const ph = fRng.range(-0.35, 0.85);
@@ -1621,7 +1603,7 @@ export function buildWorldVisuals(
       }
     } else {
       // Full layered Ghibli-style volumetric canopy with deep shaded core & sunlit upper rim!
-      const dabs = quality === 'low' ? 20 : quality === 'high' ? 34 : 28;
+      const dabs = 64;
       for (let i = 0; i < dabs; i++) {
         const th = fRng.range(0, Math.PI * 2);
         const ph = fRng.range(-0.48, 0.92);
@@ -1631,8 +1613,8 @@ export function buildWorldVisuals(
           t.x + Math.cos(th) * Math.cos(ph) * r + t.leanX * t.height * 0.42,
           t.y + t.height * 0.66 + Math.sin(ph) * t.crownRadius * 0.68,
           t.z + Math.sin(th) * Math.cos(ph) * r + t.leanZ * t.height * 0.42,
-          fRng.range(2.8, 4.4) * t.scale,
-          fRng.range(2.2, 3.4) * t.scale,
+          fRng.range(1.2, 3.5) * t.scale,
+          fRng.range(0.82, 2.6) * t.scale,
           0,
           slot,
           t.colorOffset,
@@ -1643,23 +1625,24 @@ export function buildWorldVisuals(
   });
 
   // Distant alpine foothill pine treeline marching up the lower mountain skirts!
-  const treeRingCount = quality === 'low' ? 90 : quality === 'high' ? 160 : 125;
+  const treeRingCount = 125;
   const ringPineTrunkData: number[] = [];
   for (let i = 0; i < treeRingCount; i++) {
     const ang = (i / treeRingCount) * Math.PI * 2 + fRng.range(-0.04, 0.04);
-    const rad = fRng.range(195, 295);
+    const rad = fRng.range(324, 361);
     const tx = Math.cos(ang) * rad;
     const tz = Math.sin(ang) * rad;
-    if (world.riverInfoAt(tx, tz).distToEdge < 14) continue;
+    // Distant proxies belong beyond the navigable trails.
+    if (world.riverInfoAt(tx, tz).distToEdge < 14 || world.roadInfoAt(tx,tz).factor > 0) continue;
     const ty = world.terrainHeightAt(tx, tz);
     const th = fRng.range(13, 24);
     dummy.position.set(tx, ty - 0.5, tz);
     dummy.rotation.set(0, fRng.range(0, 6.28), 0);
-    dummy.scale.set(0.75, th * 0.72, 0.75);
+    dummy.scale.set(0.75, th * 0.96, 0.75);
     dummy.updateMatrix();
     pushMatrix(ringPineTrunkData, dummy.matrix);
 
-    const whorls = 4;
+    const whorls = 7;
     for (let w = 0; w < whorls; w++) {
       const u = w / (whorls - 1);
       const y = ty + th * (0.24 + u * 0.68);
@@ -1671,6 +1654,7 @@ export function buildWorldVisuals(
   }
   const ringPineTrunkCount = ringPineTrunkData.length / 16;
   if (ringPineTrunkCount > 0) {
+    const trunkGeo = track(new THREE.CylinderGeometry(0.18, 0.85, 1, 6).translate(0,0.5,0));
     const ringTrunkIm = track(new THREE.InstancedMesh(trunkGeo, barkMat, ringPineTrunkCount));
     writeMatrices(ringTrunkIm, ringPineTrunkData);
     ringTrunkIm.computeBoundingSphere();
@@ -1709,8 +1693,10 @@ export function buildWorldVisuals(
   group.add(foliageIm);
 
   // 13. LUSH 3D CROSSED GRASS TUFTS, REEDS, CROPS & MEADOW WILDFLOWERS
+  const square = world.landmarks.mill_green;
+  const inSquare = (x:number,z:number) => Math.hypot(x-square.x,z-square.z)<12;
   const gRng = createStream(1, world.seed, 'grass_strokes');
-  const targetGrass = quality === 'low' ? 18500 : quality === 'high' ? 44000 : 32000;
+  const targetGrass = 44000;
   interface GrassRec {
     isCrop: boolean;
     cropSlot: 0 | 1 | 2;
@@ -1731,11 +1717,11 @@ export function buildWorldVisuals(
       const r = Math.sqrt(gRng.next()) * rad;
       const x = cx + Math.cos(a) * r;
       const z = cz + Math.sin(a) * r;
-      if (world.roadInfoAt(x, z).factor > 0.25) continue;
+      if (inSquare(x,z) || world.roadInfoAt(x, z).factor > 0.25) continue;
       if (!isReed && world.riverInfoAt(x, z).distToEdge < 0.8) continue;
       const y = world.terrainHeightAt(x, z);
-      const s = isReed ? gRng.range(1.15, 1.95) : gRng.range(0.76, 1.65);
-      const sy = isReed ? s * 1.48 : s * gRng.range(0.56, 0.98);
+      const s = isReed ? gRng.range(1.15, 1.95) : gRng.range(0.6, 1.48);
+      const sy = isReed ? s * 1.48 : s * gRng.range(0.30, 0.71);
       dummy.position.set(x, y - 0.08, z);
       dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.14, 0.14));
       dummy.scale.set(s, sy, s);
@@ -1767,6 +1753,16 @@ export function buildWorldVisuals(
   addGrassAround(world.landmarks.ribbon_fields.x, world.landmarks.ribbon_fields.z, 64, 1800, false, 0.08);
   addGrassAround(world.landmarks.northlight_ridge.x, world.landmarks.northlight_ridge.z, 62, 1600, false, 0.05);
   addGrassAround(world.pond.x, world.pond.z, 52, 1800, false, 0.08);
+
+  // Bunched wildflowers along sunny field margins. Keep the center line clear.
+  for (const road of world.roads) {
+    if (road.kind === 'foot') continue;
+    for (const p of road.points) {
+      if (gRng.next() > 0.26) continue;
+      const side = gRng.sign() * (p.width*0.5 + gRng.range(1.7,3.7));
+      addGrassAround(p.x + p.tz*side,p.z-p.tx*side,2.2,14,false,0.36);
+    }
+  }
 
   // Lush riverbank tufts lining both banks of the river
   for (let i = 0; i < world.river.length; i++) {
@@ -1830,7 +1826,7 @@ export function buildWorldVisuals(
     scatterAttempts++;
     const x = gRng.range(-235, 245);
     const z = gRng.range(-235, 215);
-    if (world.roadInfoAt(x, z).factor > 0.25) continue;
+    if (inSquare(x,z) || world.roadInfoAt(x, z).factor > 0.25) continue;
     if (world.riverInfoAt(x, z).distToEdge < 0.85) continue;
     const s = gRng.range(0.85, 1.72);
     const sy = s * gRng.range(0.58, 1.02);
@@ -1853,12 +1849,8 @@ export function buildWorldVisuals(
     }
   }
 
-  const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms));
-  const grassMaxCount = grassRecs.length;
-  const grassIm = track(new THREE.InstancedMesh(grassGeo, grassMat, grassMaxCount));
-  writeMatrices(grassIm, grassMatrixData);
-  grassIm.computeBoundingSphere();
-  group.add(grassIm);
+  const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms, layers));
+  const meadow = track(buildMeadow(group, grassGeo, grassMat, grassMatrixData));
 
   let flowerIm: THREE.InstancedMesh | null = null;
   const flowerMaxCount = flowerColors.length;
@@ -1894,7 +1886,7 @@ export function buildWorldVisuals(
       for (let s = 0; s < stalks; s++) {
         const lx = dx + lupineRng.range(-1.4, 1.4);
         const lz = dz + lupineRng.range(-1.4, 1.4);
-        if (world.roadInfoAt(lx, lz).factor > 0.25 || world.riverInfoAt(lx, lz).distToEdge < 0.6) continue;
+        if (inSquare(lx,lz) || world.roadInfoAt(lx, lz).factor > 0.25 || world.riverInfoAt(lx, lz).distToEdge < 0.6) continue;
         const ly = world.terrainHeightAt(lx, lz);
         const sc = lupineRng.range(0.75, 1.45);
         dummy.position.set(lx, ly - 0.08, lz);
@@ -1982,6 +1974,8 @@ export function buildWorldVisuals(
   const tempColor = new THREE.Color();
   const reedDryColor = new THREE.Color('#7a6a44');
   const updateSeasonColors = (season: Season) => {
+    lilyMat.visible = season !== 'winter';
+    lilyBloomMat.visible = season === 'spring' || season === 'summer';
     const pal = SEASON_PALETTES[season];
     uniforms.uGrassDark.value.copy(pal.grassDark);
     uniforms.uGrassMid.value.copy(pal.grassMid);
@@ -2032,7 +2026,8 @@ export function buildWorldVisuals(
     }
 
     const reedDryBlend = season === 'autumn' || season === 'winter' ? 0.65 : 0.2;
-    grassRecs.forEach((rec, i) => {
+    meadow.recolor((i) => {
+      const rec = grassRecs[i];
       if (rec.isCrop) {
         tempColor.copy(rec.cropSlot === 0 ? pal.cropColorA : rec.cropSlot === 1 ? pal.cropColorB : pal.cropColorC);
       } else if (rec.isReed) {
@@ -2040,21 +2035,19 @@ export function buildWorldVisuals(
       } else {
         tempColor.copy(pal.grassMid).lerp(pal.grassLight, rec.tint * 0.75);
       }
-      grassIm.setColorAt(i, tempColor);
+      return tempColor;
     });
-    if (grassIm.instanceColor) grassIm.instanceColor.needsUpdate = true;
+    if (flowerIm) flowerIm.visible = season !== 'winter';
+    if (lupineIm) lupineIm.visible = season !== 'winter';
+    if (fernIm) fernIm.visible = season !== 'winter';
   };
 
   updateSeasonColors(initialSeason);
 
-  const ratioForQuality = (q: QualityPreset) => (q === 'low' ? 0.65 : q === 'high' ? 1.0 : 0.85);
-  const builtRatio = ratioForQuality(quality);
   const updateQuality = (q: QualityPreset) => {
-    const scale = Math.min(1, ratioForQuality(q) / builtRatio);
-    grassIm.count = Math.max(0, Math.round(grassMaxCount * scale));
-    if (flowerIm) flowerIm.count = Math.max(0, Math.round(flowerMaxCount * scale));
-    if (lupineIm) lupineIm.count = Math.max(0, Math.round(lupineMaxCount * scale));
-    if (fernIm) fernIm.count = Math.max(0, Math.round(fernMaxCount * scale));
+    meadow.quality(q);
+    pigment.anisotropy = q === 'low' ? 1 : q === 'balanced' ? 2 : 4;
+    pigment.needsUpdate = true;
   };
   updateQuality(quality);
 
@@ -2062,6 +2055,7 @@ export function buildWorldVisuals(
     group,
     skyMesh,
     animated,
+    updateView: meadow.update,
     updateSeasonColors,
     updateQuality,
     dispose: () => {

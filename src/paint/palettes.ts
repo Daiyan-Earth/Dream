@@ -117,7 +117,7 @@ export const SEASON_PALETTES: Record<Season, SeasonPalette> = {
     waterDeep: hex('#183850'),
     waterShallow: hex('#7eb8cb'),
     snowFactor: 1.0,
-    leafLoss: 0.68,
+    leafLoss: 0.98,
     cropColorA: hex('#c9dbe3'),
     cropColorB: hex('#9cb8c7'),
     cropColorC: hex('#d7e8ec'),
@@ -216,7 +216,7 @@ export function computeLightingState(
   state.fogColor.copy(_nightFog).lerp(pal.fogDay, daylight);
   state.fogColor.lerp(state.skyHorizon, 0.35);
 
-  const weatherFog = weather === 'mist' ? 0.0044 : weather === 'snow' ? 0.0034 : weather === 'shower' ? 0.0029 : 0.00115;
+  const weatherFog = weather === 'mist' ? 0.0033 : weather === 'snow' ? 0.0027 : weather === 'shower' ? 0.0029 : 0.00115;
   state.fogDensity = weatherFog + (1 - daylight) * 0.00075;
 
   // Sun/moon color & dramatic intensity curve
