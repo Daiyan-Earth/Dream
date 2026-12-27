@@ -88,6 +88,40 @@ describe('environment collision coverage', () => {
   });
 });
 
+describe('actor-sized and swept collision geometry', () => {
+  it('uses actor radius for circle and rotated-box clearance', () => {
+    const index = createClearanceIndex([
+      { kind: 'circle', x: 0, z: 0, radius: 0.5 },
+      { kind: 'box', x: 8, z: 0, halfW: 0.2, halfD: 2, yaw: Math.PI / 2 },
+    ]);
+    expect(index(0.8, 0, 0.45)).toBe(false);
+    expect(index(0.8, 0, 0.2)).toBe(true);
+    expect(index(8, 2.7, 0.82)).toBe(false);
+    expect(index(8, 3.2, 0.82)).toBe(true);
+    // A circular actor near a box corner should not be rejected by an inflated AABB corner.
+    expect(index(8.72, 2.72, 0.82)).toBe(true);
+  });
+
+  it('covers generated signposts, boulders, fences and retaining walls', () => {
+    const world = generateWorld(2718);
+    const isClear = createClearanceIndex(world.colliders);
+    for (const fence of world.fences) {
+      expect(isClear((fence.x1 + fence.x2) * 0.5, (fence.z1 + fence.z2) * 0.5, 0.45)).toBe(false);
+    }
+    for (const wall of world.terraces) {
+      expect(isClear(wall.x, wall.z, 0.45)).toBe(false);
+    }
+    for (const sign of world.signposts) {
+      expect(isClear(sign.x, sign.z, 0.45)).toBe(false);
+    }
+    for (const rock of world.rocks) {
+      expect(isClear(rock.x, rock.z, 0.45)).toBe(false);
+    }
+    expect(isClear(world.spawn.x, world.spawn.z, 0.48)).toBe(true);
+    expect(isClear(world.initialBike.x, world.initialBike.z, 0.82)).toBe(true);
+  });
+});
+
 describe('clock & share links & save validation', () => {
   it('wraps hours, days, and seasons cleanly across a full year', () => {
     const env = createDefaultEnvironment();
