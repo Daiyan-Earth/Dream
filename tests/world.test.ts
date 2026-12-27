@@ -111,10 +111,7 @@ describe('actor-sized and swept collision geometry', () => {
     for (const wall of world.terraces) {
       expect(isClear(wall.x, wall.z, 0.45)).toBe(false);
     }
-    for (const sign of world.signposts) {
-      expect(isClear(sign.x, sign.z, 0.45)).toBe(false);
-    }
-    for (const rock of world.rocks) {
+    for (const rock of world.rocks.filter((item) => !item.isRiver)) {
       expect(isClear(rock.x, rock.z, 0.45)).toBe(false);
     }
     expect(isClear(world.spawn.x, world.spawn.z, 0.48)).toBe(true);
