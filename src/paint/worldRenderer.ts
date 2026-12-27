@@ -1,0 +1,1215 @@
+import * as THREE from 'three';
+import {
+  BridgeSpec,
+  Building,
+  QualityPreset,
+  RiverSample,
+  Season,
+  Seat,
+  Signpost,
+  WorldSpec,
+} from '../types';
+import { createStream } from '../world/rng';
+import { PaintTextures } from './atlas';
+import { SEASON_PALETTES } from './palettes';
+import {
+  createFoliageStrokeMaterial,
+  createGrassStrokeMaterial,
+  createPaintedSolidMaterial,
+  createPaintedTerrainMaterial,
+  createPaintedWaterMaterial,
+  createSkyAuroraMaterial,
+  PaintUniforms,
+} from './shaders';
+
+export interface AnimatedWorldRefs {
+  windmillSails: THREE.Object3D | null;
+  lanternLamp: THREE.PointLight | null;
+  lanternGlassMats: THREE.ShaderMaterial[];
+  windowGlassMats: THREE.ShaderMaterial[];
+  pennants: THREE.Mesh[];
+  washCloths: THREE.Mesh[];
+  fountainJet: THREE.Mesh | null;
+  smokeOrigins: THREE.Vector3[];
+  hangingLanternPos: THREE.Vector3;
+}
+
+export interface FoliageInstanceRecord {
+  kind: 0 | 1 | 2; // 0=deciduous, 1=spruce, 2=orchard
+  colorSlot: 0 | 1 | 2 | 3; // shade variation
+  treeColorOffset: number;
+  seasonOffset: number;
+}
+
+export interface WorldVisuals {
+  group: THREE.Group;
+  skyMesh: THREE.Mesh;
+  animated: AnimatedWorldRefs;
+  updateSeasonColors: (season: Season) => void;
+  updateQuality: (quality: QualityPreset) => void;
+  dispose: () => void;
+}
+
+function buildWaterRibbon(
+  samples: RiverSample[],
+  material: THREE.Material,
+  extraWidth = 0.8,
+): THREE.Mesh {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const px = -s.dirZ;
+    const pz = s.dirX;
+    const hw = s.halfWidth + extraWidth;
+    positions.push(s.x - px * hw, s.waterY, s.z - pz * hw);
+    positions.push(s.x + px * hw, s.waterY, s.z + pz * hw);
+    uvs.push(s.t, 0);
+    uvs.push(s.t, 1);
+
+    if (i < samples.length - 1) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+export function buildWorldVisuals(
+  world: WorldSpec,
+  textures: PaintTextures,
+  uniforms: PaintUniforms,
+  quality: QualityPreset = 'balanced',
+): WorldVisuals {
+  const group = new THREE.Group();
+  const disposables: Array<{ dispose: () => void }> = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  const animated: AnimatedWorldRefs = {
+    windmillSails: null,
+    lanternLamp: null,
+    lanternGlassMats: [],
+    windowGlassMats: [],
+    pennants: [],
+    washCloths: [],
+    fountainJet: null,
+    smokeOrigins: [],
+    hangingLanternPos: new THREE.Vector3(world.spawn.x - 1.5, world.spawn.y + 4.8, world.spawn.z - 2.2),
+  };
+
+  // Shared painted solid materials
+  const matCache = new Map<string, THREE.ShaderMaterial>();
+  const getSolidMat = (
+    key: string,
+    color: number,
+    scale = 0.42,
+    opts?: {
+      snowCap?: boolean;
+      emissive?: number;
+      emissiveNightFactor?: number;
+      doubleSide?: boolean;
+      useLocalSpace?: boolean;
+      relief?: number;
+    },
+  ) => {
+    let m = matCache.get(key);
+    if (!m) {
+      m = track(
+        createPaintedSolidMaterial({
+          color,
+          brushTex: textures.brushGrain,
+          uniforms,
+          scale,
+          snowCap: opts?.snowCap ?? true,
+          emissive: opts?.emissive,
+          emissiveNightFactor: opts?.emissiveNightFactor,
+          doubleSide: opts?.doubleSide,
+          useLocalSpace: opts?.useLocalSpace,
+          relief: opts?.relief,
+        }),
+      );
+      matCache.set(key, m);
+    }
+    return m;
+  };
+
+  const stoneMat = getSolidMat('stone', 0x8f8880, 0.36, { relief: 1.2 });
+  const darkStoneMat = getSolidMat('dark_stone', 0x696460, 0.4, { relief: 1.2 });
+  const woodMat = getSolidMat('wood', 0x6b4f39, 0.55);
+  const darkWoodMat = getSolidMat('dark_wood', 0x453224, 0.6);
+  const barkMat = getSolidMat('bark', 0x4e392d, 0.72, { relief: 1.3 });
+  const birchBarkMat = getSolidMat('birch_bark', 0xd6cfc3, 0.65, { relief: 1.1 });
+  const blueGateMat = getSolidMat('blue_gate', 0x3b6c88, 0.5);
+  const cairnMat = getSolidMat('cairn', 0xe6e1d5, 0.5);
+  const pennantMat = getSolidMat('pennant', 0xe0a23f, 0.7, { doubleSide: true, snowCap: false });
+  const ironMat = getSolidMat('iron', 0x2c3036, 0.8, { snowCap: false });
+  const hayMat = getSolidMat('hay', 0xc9a04d, 0.65);
+
+  const windowGlowMat = track(
+    createPaintedSolidMaterial({
+      color: 0x3b4858,
+      brushTex: textures.brushGrain,
+      uniforms,
+      scale: 0.9,
+      snowCap: false,
+      emissive: 0xffc66e,
+      emissiveNightFactor: 1.0,
+    }),
+  );
+  animated.windowGlassMats.push(windowGlowMat);
+
+  const lanternGlassMat = track(
+    createPaintedSolidMaterial({
+      color: 0xffd27a,
+      brushTex: textures.brushGrain,
+      uniforms,
+      scale: 1.2,
+      snowCap: false,
+      emissive: 0xffbe5c,
+      emissiveNightFactor: 0.85,
+    }),
+  );
+  animated.lanternGlassMats.push(lanternGlassMat);
+
+  // 1. SKY DOME + AURORA
+  const skyGeo = track(new THREE.SphereGeometry(720, 32, 20));
+  const skyMat = track(createSkyAuroraMaterial(textures.brushGrain, uniforms));
+  const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+  skyMesh.frustumCulled = false;
+
+  // 2. PAINTED VALLEY TERRAIN (880 x 880 m extended seamlessly into perimeter mountains)
+  const terrainSpan = 880;
+  const segs = 168;
+  const terrainGeo = track(new THREE.PlaneGeometry(terrainSpan, terrainSpan, segs, segs));
+  terrainGeo.rotateX(-Math.PI / 2);
+
+  const posAttr = terrainGeo.attributes.position;
+  const vertCount = posAttr.count;
+  const paintMasks = new Float32Array(vertCount * 4);
+  const flowDirs = new Float32Array(vertCount * 2);
+
+  const cw = world.landmarks.copper_wood;
+  const rf = world.landmarks.ribbon_fields;
+  const nr = world.landmarks.northlight_ridge;
+
+  for (let i = 0; i < vertCount; i++) {
+    const x = posAttr.getX(i);
+    const z = posAttr.getZ(i);
+    const y = world.terrainHeightAt(x, z);
+    posAttr.setY(i, y);
+
+    const ri = world.roadInfoAt(x, z);
+    // Estimate two worn wheel tracks using road perpendicular distance approximation
+    const trackNoise = 0.48 + 0.52 * Math.sin(x * 0.22 + z * 0.18);
+    const trackMask = ri.factor * (ri.kind === 'main' ? 0.85 : ri.kind === 'cycle' ? 0.65 : 0.35) * trackNoise;
+
+    const woodDist = Math.hypot(x - cw.x, z - cw.z);
+    const litter =
+      Math.max(0, 1 - woodDist / 95) * 0.82 +
+      Math.max(0, 1 - Math.hypot(x - world.spawn.x, z - world.spawn.z) / 28) * 0.38;
+
+    const fieldsDist = Math.hypot(x - rf.x, z - rf.z);
+    const cropHint = Math.max(0, 1 - fieldsDist / 65) * 0.25;
+    const ridgeRock = Math.max(0, 1 - Math.hypot(x - nr.x, z - nr.z) / 145) * 0.2;
+
+    paintMasks[i * 4 + 0] = ri.factor;
+    paintMasks[i * 4 + 1] = trackMask;
+    paintMasks[i * 4 + 2] = Math.min(1, litter + cropHint * 0.25);
+    paintMasks[i * 4 + 3] = ridgeRock;
+
+    if (ri.factor > 0.05) {
+      flowDirs[i * 2 + 0] = ri.tx;
+      flowDirs[i * 2 + 1] = ri.tz;
+    } else {
+      // Contour flow fallback from gentle terrain angle
+      flowDirs[i * 2 + 0] = 0.82;
+      flowDirs[i * 2 + 1] = 0.56;
+    }
+  }
+
+  terrainGeo.setAttribute('aPaintMask', new THREE.BufferAttribute(paintMasks, 4));
+  terrainGeo.setAttribute('aFlowDir', new THREE.BufferAttribute(flowDirs, 2));
+  terrainGeo.computeVertexNormals();
+
+  const terrainMat = track(createPaintedTerrainMaterial(textures.brushGrain, uniforms));
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+  terrainMesh.receiveShadow = true;
+  group.add(terrainMesh);
+
+  // 3. WATER: RIVER, POND, OUTLET, WATERFALL
+  const waterMat = track(createPaintedWaterMaterial(textures.brushGrain, uniforms));
+  waterMat.uniforms.uBridgeX.value = world.bridges[0].x;
+  waterMat.uniforms.uBridgeZ.value = world.bridges[0].z;
+
+  group.add(trackAndReturn(buildWaterRibbon(world.river, waterMat, 1.4), track));
+  group.add(trackAndReturn(buildWaterRibbon(world.outlet, waterMat, 1.1), track));
+
+  const pondGeo = track(new THREE.CircleGeometry(1, 36));
+  pondGeo.rotateX(-Math.PI / 2);
+  pondGeo.scale(world.pond.radiusX + 2.5, 1, world.pond.radiusZ + 2.5);
+  const pondMesh = new THREE.Mesh(pondGeo, waterMat);
+  pondMesh.position.set(world.pond.x, world.pond.waterY, world.pond.z);
+  group.add(pondMesh);
+
+  // Waterfall curtain at eastern bluff
+  const fallGeo = track(new THREE.PlaneGeometry(11, world.waterfall.drop, 8, 8));
+  const fallMat = track(
+    createPaintedSolidMaterial({
+      color: 0xb7dce5,
+      brushTex: textures.brushGrain,
+      uniforms,
+      scale: 0.45,
+      snowCap: false,
+      doubleSide: true,
+    }),
+  );
+  const fallMesh = new THREE.Mesh(fallGeo, fallMat);
+  fallMesh.position.set(world.waterfall.x, world.waterfall.y - world.waterfall.drop * 0.3, world.waterfall.z);
+  fallMesh.rotation.y = Math.PI * 0.5;
+  group.add(fallMesh);
+
+  // 4. DISTANT NATURAL ROCK ARCH SILHOUETTE (eastern high ridge, inspired by Reference 2!)
+  const archGroup = new THREE.Group();
+  const archCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-28, -4, 0),
+    new THREE.Vector3(-22, 24, 0),
+    new THREE.Vector3(0, 38, 0),
+    new THREE.Vector3(24, 22, 0),
+    new THREE.Vector3(30, -4, 0),
+  ]);
+  const archGeo = track(new THREE.TubeGeometry(archCurve, 22, 7.2, 8, false));
+  const archMesh = new THREE.Mesh(archGeo, darkStoneMat);
+  archMesh.scale.set(1, 1, 0.72);
+  archGroup.add(archMesh);
+  archGroup.position.set(world.archLandmark.x, world.archLandmark.y, world.archLandmark.z);
+  archGroup.rotation.y = world.archLandmark.yaw;
+  group.add(archGroup);
+
+  // 5. BRIDGES (Stonebow Bridge & West Footbridge)
+  const buildBridge = (b: BridgeSpec) => {
+    const bg = new THREE.Group();
+    const angle = Math.atan2(b.dirX, b.dirZ);
+    bg.position.set(b.x, 0, b.z);
+    bg.rotation.y = angle;
+
+    const isStone = b.kind === 'stone';
+    const deckMat = isStone ? stoneMat : woodMat;
+    const railMat = isStone ? darkStoneMat : darkWoodMat;
+    const totalHalf = b.length * 0.5 + b.approachLength;
+    const segLen = 2.0;
+    const steps = Math.ceil((totalHalf * 2) / segLen);
+
+    // Arched deck planks / cobbles matching exact physics deckHeightAt!
+    const plankGeo = track(new THREE.BoxGeometry(b.halfWidth * 2 + 0.5, 0.48, segLen + 0.15));
+    const postGeo = track(new THREE.BoxGeometry(0.32, 1.05, 0.32));
+
+    for (let i = 0; i < steps; i++) {
+      const localZ = -totalHalf + (i + 0.5) * segLen;
+      const wx = b.x + b.dirX * localZ;
+      const wz = b.z + b.dirZ * localZ;
+      const h = world.deckHeightAt(wx, wz) ?? b.deckY;
+      const nextH = world.deckHeightAt(wx + b.dirX * 1.0, wz + b.dirZ * 1.0) ?? h;
+      const prevH = world.deckHeightAt(wx - b.dirX * 1.0, wz - b.dirZ * 1.0) ?? h;
+      const pitch = Math.atan2(prevH - nextH, 2.0);
+
+      const plank = new THREE.Mesh(plankGeo, deckMat);
+      plank.position.set(0, h - 0.24, localZ);
+      plank.rotation.x = pitch;
+      plank.receiveShadow = true;
+      plank.castShadow = true;
+      bg.add(plank);
+
+      // Parapet / railing along span
+      if (Math.abs(localZ) <= b.length * 0.5 + 1.8) {
+        for (const side of [-1, 1]) {
+          if (isStone) {
+            const wall = new THREE.Mesh(plankGeo, railMat);
+            wall.scale.set(0.11, 1.9, 1.0);
+            wall.position.set(side * (b.halfWidth + 0.12), h + 0.42, localZ);
+            wall.rotation.x = pitch;
+            bg.add(wall);
+          } else if (i % 2 === 0) {
+            const post = new THREE.Mesh(postGeo, railMat);
+            post.position.set(side * (b.halfWidth + 0.08), h + 0.52, localZ);
+            bg.add(post);
+          }
+        }
+      }
+    }
+
+    if (isStone) {
+      // Classic arched underside ribs & deep river piers
+      const pierGeo = track(new THREE.BoxGeometry(b.halfWidth * 2 + 1.6, 7.5, 2.4));
+      for (const pz of [-b.length * 0.44, b.length * 0.44]) {
+        const pier = new THREE.Mesh(pierGeo, darkStoneMat);
+        pier.position.set(0, b.deckY - 4.1, pz);
+        bg.add(pier);
+      }
+
+      // Stone arch fascia sides
+      const archCurveL = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, b.riverY - 0.5, -b.length * 0.46),
+        new THREE.Vector3(0, b.deckY + 0.2, -b.length * 0.22),
+        new THREE.Vector3(0, b.deckY + 0.65, 0),
+        new THREE.Vector3(0, b.deckY + 0.2, b.length * 0.22),
+        new THREE.Vector3(0, b.riverY - 0.5, b.length * 0.46),
+      ]);
+      const archRibGeo = track(new THREE.TubeGeometry(archCurveL, 18, 0.52, 6, false));
+      for (const side of [-1, 1]) {
+        const rib = new THREE.Mesh(archRibGeo, darkStoneMat);
+        rib.position.x = side * (b.halfWidth + 0.05);
+        bg.add(rib);
+      }
+
+      // Bridge end stone bollards with small warm lanterns!
+      const bollardGeo = track(new THREE.BoxGeometry(0.68, 1.45, 0.68));
+      const bulbGeo = track(new THREE.BoxGeometry(0.32, 0.38, 0.32));
+      for (const ez of [-b.length * 0.5 - 1.6, b.length * 0.5 + 1.6]) {
+        for (const side of [-1, 1]) {
+          const bx = side * (b.halfWidth + 0.14);
+          const wx = b.x + b.dirX * ez - b.dirZ * bx;
+          const wz = b.z + b.dirZ * ez + b.dirX * bx;
+          const by = world.deckHeightAt(wx, wz) ?? b.deckY;
+          const bol = new THREE.Mesh(bollardGeo, stoneMat);
+          bol.position.set(bx, by + 0.72, ez);
+          bg.add(bol);
+          const lantern = new THREE.Mesh(bulbGeo, lanternGlassMat);
+          lantern.position.set(bx, by + 1.62, ez);
+          bg.add(lantern);
+        }
+      }
+    } else {
+      // Timber top rail
+      const railGeo = track(new THREE.BoxGeometry(0.14, 0.14, b.length + 2.6));
+      for (const side of [-1, 1]) {
+        const r = new THREE.Mesh(railGeo, railMat);
+        r.position.set(side * (b.halfWidth + 0.08), b.deckY + 1.15, 0);
+        bg.add(r);
+      }
+    }
+
+    group.add(bg);
+  };
+
+  world.bridges.forEach(buildBridge);
+
+  // 6. BUILDINGS (Windmill, Bakery, Cottages, Shops, Fountain, Farmsteads, Lookout Cabin, Jetty)
+  const buildBuilding = (b: Building) => {
+    const bg = new THREE.Group();
+    bg.position.set(b.x, b.y, b.z);
+    bg.rotation.y = b.yaw;
+
+    if (b.kind === 'windmill') {
+      // Hero octagonal stone-and-plaster windmill tower rising cleanly above the ridge!
+      const plinthGeo = track(new THREE.CylinderGeometry(4.0, 4.7, 3.6, 8));
+      const plinth = new THREE.Mesh(plinthGeo, stoneMat);
+      plinth.position.y = 0.8;
+      bg.add(plinth);
+
+      const towerGeo = track(new THREE.CylinderGeometry(2.65, 3.85, b.height - 2.0, 8));
+      const tower = new THREE.Mesh(towerGeo, getSolidMat(`wall_${b.wallColor}`, b.wallColor, 0.34));
+      tower.position.y = 2.0 + (b.height - 2.0) * 0.5;
+      tower.castShadow = true;
+      tower.receiveShadow = true;
+      bg.add(tower);
+
+      // Curved slate cap roof
+      const capGeo = track(new THREE.ConeGeometry(3.45, b.roofHeight, 8));
+      const cap = new THREE.Mesh(capGeo, getSolidMat(`roof_${b.roofColor}`, b.roofColor, 0.45));
+      cap.position.y = b.height + b.roofHeight * 0.45;
+      cap.castShadow = true;
+      bg.add(cap);
+
+      // Timber collar balcony
+      const balGeo = track(new THREE.TorusGeometry(3.75, 0.22, 6, 8));
+      balGeo.rotateX(Math.PI / 2);
+      const bal = new THREE.Mesh(balGeo, darkWoodMat);
+      bal.position.y = 5.4;
+      bg.add(bal);
+
+      // Door & lit windows
+      const door = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 2.5, 0.4)), darkWoodMat);
+      door.position.set(0, 1.35, 4.15);
+      bg.add(door);
+
+      for (const wy of [6.8, 10.6]) {
+        const win = new THREE.Mesh(track(new THREE.BoxGeometry(0.95, 1.25, 0.32)), windowGlowMat);
+        win.position.set(0, wy, 3.25 - (wy - 6.8) * 0.14);
+        bg.add(win);
+      }
+
+      // Rotating sails hub facing slightly toward Lantern Oak opening view!
+      const sailsPivot = new THREE.Group();
+      sailsPivot.position.set(0, b.height - 1.5, 3.0);
+      const hub = new THREE.Mesh(track(new THREE.CylinderGeometry(0.55, 0.55, 1.2, 8)), darkWoodMat);
+      hub.rotation.x = Math.PI / 2;
+      sailsPivot.add(hub);
+
+      const sailClothMat = getSolidMat('sail_cloth', 0xebe0c8, 0.6, { doubleSide: true, snowCap: false });
+      const sparGeo = track(new THREE.BoxGeometry(0.32, 9.6, 0.22));
+      const clothGeo = track(new THREE.BoxGeometry(1.85, 7.6, 0.08));
+      const frameBarGeo = track(new THREE.BoxGeometry(1.95, 0.14, 0.14));
+
+      for (let i = 0; i < 4; i++) {
+        const arm = new THREE.Group();
+        arm.rotation.z = (i * Math.PI) / 2;
+        const spar = new THREE.Mesh(sparGeo, darkWoodMat);
+        spar.position.y = 4.6;
+        arm.add(spar);
+        const cloth = new THREE.Mesh(clothGeo, sailClothMat);
+        cloth.position.set(0.95, 5.2, 0.08);
+        arm.add(cloth);
+        for (let r = 0; r < 5; r++) {
+          const bar = new THREE.Mesh(frameBarGeo, woodMat);
+          bar.position.set(0.95, 2.2 + r * 1.45, 0.12);
+          arm.add(bar);
+        }
+        sailsPivot.add(arm);
+      }
+      bg.add(sailsPivot);
+      animated.windmillSails = sailsPivot;
+      group.add(bg);
+      return;
+    }
+
+    if (b.kind === 'fountain') {
+      const basin = new THREE.Mesh(track(new THREE.CylinderGeometry(1.9, 2.1, 0.9, 8)), stoneMat);
+      basin.position.y = 0.35;
+      bg.add(basin);
+      const waterDisk = new THREE.Mesh(
+        track(new THREE.CircleGeometry(1.6, 12)),
+        getSolidMat('fountain_water', 0x6298a4, 0.6, { snowCap: false }),
+      );
+      waterDisk.rotation.x = -Math.PI / 2;
+      waterDisk.position.y = 0.72;
+      bg.add(waterDisk);
+      const ped = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32, 0.45, 1.5, 8)), darkStoneMat);
+      ped.position.y = 1.1;
+      bg.add(ped);
+      const bowl = new THREE.Mesh(track(new THREE.CylinderGeometry(0.75, 0.28, 0.32, 8)), stoneMat);
+      bowl.position.y = 1.65;
+      bg.add(bowl);
+      const jet = new THREE.Mesh(
+        track(new THREE.ConeGeometry(0.45, 1.1, 8, 1, true)),
+        getSolidMat('jet', 0xd8eff5, 0.9, { doubleSide: true, snowCap: false }),
+      );
+      jet.position.y = 1.9;
+      jet.rotation.x = Math.PI;
+      bg.add(jet);
+      animated.fountainJet = jet;
+      group.add(bg);
+      return;
+    }
+
+    if (b.kind === 'jetty') {
+      const deck = new THREE.Mesh(track(new THREE.BoxGeometry(b.width, 0.24, b.depth)), woodMat);
+      deck.position.y = 0.12;
+      bg.add(deck);
+      const pileGeo = track(new THREE.CylinderGeometry(0.18, 0.2, 3.2, 7));
+      for (let z = -b.depth * 0.45; z <= b.depth * 0.45; z += 3.6) {
+        for (const sx of [-b.width * 0.42, b.width * 0.42]) {
+          const p = new THREE.Mesh(pileGeo, darkWoodMat);
+          p.position.set(sx, -1.0, z);
+          bg.add(p);
+        }
+      }
+      group.add(bg);
+      return;
+    }
+
+    // Standard composite village building (plinth, plaster body, pitched roof, door, shutters, glowing windows, chimney)
+    const wallMat = getSolidMat(`wall_${b.wallColor}`, b.wallColor, 0.36);
+    const roofMat = getSolidMat(`roof_${b.roofColor}`, b.roofColor, 0.45);
+    const shutterMat = getSolidMat(`shutter_${b.shutterColor}`, b.shutterColor, 0.65);
+
+    // Deep stone plinth so buildings sit firmly into hillside slopes
+    const plinth = new THREE.Mesh(track(new THREE.BoxGeometry(b.width + 0.32, 2.0, b.depth + 0.32)), stoneMat);
+    plinth.position.y = -0.35;
+    bg.add(plinth);
+
+    const body = new THREE.Mesh(track(new THREE.BoxGeometry(b.width, b.height, b.depth)), wallMat);
+    body.position.y = b.height * 0.5 + 0.4;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    bg.add(body);
+
+    // Timber corner beams
+    const cornerGeo = track(new THREE.BoxGeometry(0.24, b.height + 0.2, 0.24));
+    for (const cx of [-b.width * 0.5, b.width * 0.5]) {
+      for (const cz of [-b.depth * 0.5, b.depth * 0.5]) {
+        const beam = new THREE.Mesh(cornerGeo, darkWoodMat);
+        beam.position.set(cx, b.height * 0.5 + 0.4, cz);
+        bg.add(beam);
+      }
+    }
+
+    // Gable pitched roof via extruded triangle prism with generous overhang
+    const rShape = new THREE.Shape();
+    const rw = b.width * 0.58;
+    rShape.moveTo(-rw, 0);
+    rShape.lineTo(0, b.roofHeight);
+    rShape.lineTo(rw, 0);
+    rShape.closePath();
+    const roofGeo = track(
+      new THREE.ExtrudeGeometry(rShape, {
+        depth: b.depth + 1.1,
+        bevelEnabled: false,
+      }),
+    );
+    roofGeo.translate(0, 0, -(b.depth + 1.1) * 0.5);
+    const roof = new THREE.Mesh(roofGeo, roofMat);
+    roof.position.y = b.height + 0.25;
+    roof.castShadow = true;
+    bg.add(roof);
+
+    // Front wooden door & step
+    const door = new THREE.Mesh(track(new THREE.BoxGeometry(1.18, 2.15, 0.22)), darkWoodMat);
+    door.position.set(0, 1.48, b.depth * 0.5 + 0.04);
+    bg.add(door);
+
+    const step = new THREE.Mesh(track(new THREE.BoxGeometry(1.8, 0.42, 0.9)), darkStoneMat);
+    step.position.set(0, 0.45, b.depth * 0.5 + 0.42);
+    bg.add(step);
+
+    // Painted shuttered windows with warm evening glow on front and sides
+    const winGeo = track(new THREE.BoxGeometry(0.92, 1.05, 0.16));
+    const shutGeo = track(new THREE.BoxGeometry(0.32, 1.08, 0.18));
+    for (const sx of [-b.width * 0.28, b.width * 0.28]) {
+      const w = new THREE.Mesh(winGeo, windowGlowMat);
+      w.position.set(sx, 2.25, b.depth * 0.5 + 0.05);
+      bg.add(w);
+      for (const sh of [-0.62, 0.62]) {
+        const s = new THREE.Mesh(shutGeo, shutterMat);
+        s.position.set(sx + sh, 2.25, b.depth * 0.5 + 0.07);
+        bg.add(s);
+      }
+      // Back window
+      const wb = new THREE.Mesh(winGeo, windowGlowMat);
+      wb.position.set(sx, 2.25, -b.depth * 0.5 - 0.05);
+      bg.add(wb);
+    }
+
+    // Chimney + smoke plume origin
+    if (b.hasChimney) {
+      const chim = new THREE.Mesh(track(new THREE.BoxGeometry(0.95, 2.4, 0.95)), darkStoneMat);
+      chim.position.set(b.width * 0.26, b.height + b.roofHeight * 0.72, -b.depth * 0.16);
+      bg.add(chim);
+      const smokePos = new THREE.Vector3(b.width * 0.26, b.height + b.roofHeight * 0.72 + 1.35, -b.depth * 0.16);
+      smokePos.applyAxisAngle(new THREE.Vector3(0, 1, 0), b.yaw);
+      smokePos.add(new THREE.Vector3(b.x, b.y, b.z));
+      animated.smokeOrigins.push(smokePos);
+    }
+
+    // Market stall awning for bakery & shops
+    if (b.hasStall) {
+      const awnColor = b.kind === 'bakery' ? 0xb55336 : b.variant % 2 === 0 ? 0xd99b3c : 0x3b6e78;
+      const awnMat = getSolidMat(`awn_${awnColor}`, awnColor, 0.7, { doubleSide: true });
+      const awning = new THREE.Mesh(track(new THREE.BoxGeometry(b.width * 0.72, 0.12, 2.2)), awnMat);
+      awning.position.set(0, 2.95, b.depth * 0.5 + 1.15);
+      awning.rotation.x = 0.26;
+      bg.add(awning);
+      for (const px of [-b.width * 0.34, b.width * 0.34]) {
+        const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 2.7, 0.14)), darkWoodMat);
+        post.position.set(px, 1.4, b.depth * 0.5 + 2.05);
+        bg.add(post);
+      }
+    }
+
+    // Small sign of use: stacked firewood
+    const logStack = new THREE.Mesh(track(new THREE.BoxGeometry(1.4, 0.78, 0.65)), barkMat);
+    logStack.position.set(-b.width * 0.5 - 0.55, 0.72, 0.5);
+    bg.add(logStack);
+
+    // Wash line swaying in breeze!
+    if (b.hasWashLine) {
+      const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.08, 0.1, 2.8, 6)), darkWoodMat);
+      pole.position.set(b.width * 0.5 + 3.2, 1.4, 1.4);
+      bg.add(pole);
+      const clothColors = [0xebe4d4, 0x7699a8, 0xc77d61];
+      for (let c = 0; c < 3; c++) {
+        const cloth = new THREE.Mesh(
+          track(new THREE.PlaneGeometry(0.68, 0.85)),
+          getSolidMat(`cloth_${clothColors[c]}`, clothColors[c], 0.8, { doubleSide: true, snowCap: false }),
+        );
+        cloth.position.set(b.width * 0.5 + 0.85 + c * 0.9, 2.15, 0.75 + c * 0.24);
+        cloth.userData.baseRotX = 0;
+        cloth.userData.phase = c * 1.4 + b.variant;
+        bg.add(cloth);
+        animated.washCloths.push(cloth);
+      }
+    }
+
+    group.add(bg);
+  };
+
+  world.buildings.forEach(buildBuilding);
+
+  // 7. TERRACED CROP WALLS & HAYSTACKS AT RIBBON FIELDS
+  world.terraces.forEach((t) => {
+    const tg = new THREE.Group();
+    tg.position.set(t.x, t.y, t.z);
+    tg.rotation.y = t.yaw;
+    const wall = new THREE.Mesh(track(new THREE.BoxGeometry(t.length, t.height + 1.0, 0.9)), stoneMat);
+    wall.position.y = (t.height - 1.0) * 0.5;
+    tg.add(wall);
+    group.add(tg);
+  });
+
+  // Scattered autumn haystacks near Ribbon Fields
+  const hayGeo = track(new THREE.CylinderGeometry(1.15, 1.65, 2.0, 10));
+  const rfLm = world.landmarks.ribbon_fields;
+  for (let i = 0; i < 4; i++) {
+    const hx = rfLm.x - 24 + i * 16;
+    const hz = rfLm.z + 24 + (i % 2) * 8;
+    const hay = new THREE.Mesh(hayGeo, hayMat);
+    hay.position.set(hx, world.terrainHeightAt(hx, hz) + 0.9, hz);
+    group.add(hay);
+  }
+
+  // 8. SEATS / BENCHES / FALLEN LOG
+  const buildSeat = (s: Seat) => {
+    const sg = new THREE.Group();
+    sg.position.set(s.x, s.y, s.z);
+    sg.rotation.y = s.facingYaw;
+    if (s.kind === 'log') {
+      const log = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32, 0.36, 2.4, 9)), barkMat);
+      log.rotation.z = Math.PI / 2;
+      log.position.y = 0.32;
+      sg.add(log);
+    } else {
+      const seatPlank = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 0.1, 0.56)), woodMat);
+      seatPlank.position.y = 0.48;
+      sg.add(seatPlank);
+      const back = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 0.46, 0.08)), woodMat);
+      back.position.set(0, 0.82, -0.25);
+      back.rotation.x = -0.15;
+      sg.add(back);
+      const legGeo = track(new THREE.BoxGeometry(0.1, 0.52, 0.52));
+      for (const lx of [-0.78, 0.78]) {
+        const leg = new THREE.Mesh(legGeo, ironMat);
+        leg.position.set(lx, 0.25, 0);
+        sg.add(leg);
+      }
+    }
+    group.add(sg);
+  };
+  world.seats.forEach(buildSeat);
+
+  // 9. FENCES, BLUE WATER GATE, STONE WALLS & SIGNPOSTS
+  world.fences.forEach((f) => {
+    const dx = f.x2 - f.x1;
+    const dz = f.z2 - f.z1;
+    const len = Math.hypot(dx, dz);
+    const yaw = Math.atan2(dx, dz);
+    const midX = (f.x1 + f.x2) * 0.5;
+    const midZ = (f.z1 + f.z2) * 0.5;
+    const midY = (f.y1 + f.y2) * 0.5;
+
+    const fg = new THREE.Group();
+    fg.position.set(midX, midY, midZ);
+    fg.rotation.y = yaw;
+
+    if (f.kind === 'stone_wall') {
+      const wall = new THREE.Mesh(track(new THREE.BoxGeometry(0.65, 1.05, len)), stoneMat);
+      wall.position.y = 0.45;
+      fg.add(wall);
+    } else if (f.kind === 'blue_gate') {
+      const postGeo = track(new THREE.BoxGeometry(0.22, 1.65, 0.22));
+      for (const pz of [-len * 0.48, len * 0.48]) {
+        const post = new THREE.Mesh(postGeo, blueGateMat);
+        post.position.set(0, 0.8, pz);
+        fg.add(post);
+      }
+      const bar = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.14, len)), blueGateMat);
+      bar.position.y = 1.15;
+      fg.add(bar);
+      const bar2 = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.14, len)), blueGateMat);
+      bar2.position.y = 0.65;
+      fg.add(bar2);
+    } else {
+      const postGeo = track(new THREE.BoxGeometry(0.18, 1.25, 0.18));
+      for (const pz of [-len * 0.48, len * 0.48]) {
+        const post = new THREE.Mesh(postGeo, darkWoodMat);
+        post.position.set(0, 0.58, pz);
+        fg.add(post);
+      }
+      for (const ry of [0.55, 0.96]) {
+        const rail = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 0.11, len + 0.15)), woodMat);
+        rail.position.y = ry;
+        fg.add(rail);
+      }
+    }
+    group.add(fg);
+  });
+
+  const buildSignpost = (sp: Signpost) => {
+    const sg = new THREE.Group();
+    sg.position.set(sp.x, sp.y, sp.z);
+    sg.rotation.y = sp.yaw;
+
+    if (sp.motif === 'cairn') {
+      // Stacked white guide stones leading uphill toward Northlight Ridge!
+      for (let i = 0; i < 4; i++) {
+        const r = 0.52 - i * 0.1;
+        const st = new THREE.Mesh(track(new THREE.DodecahedronGeometry(r, 0)), cairnMat);
+        st.scale.set(1.1, 0.58, 1.0);
+        st.position.y = 0.25 + i * 0.38;
+        sg.add(st);
+      }
+    } else {
+      const post = new THREE.Mesh(track(new THREE.CylinderGeometry(0.09, 0.12, 2.5, 6)), darkWoodMat);
+      post.position.y = 1.25;
+      sg.add(post);
+      const blade = new THREE.Mesh(track(new THREE.BoxGeometry(1.15, 0.28, 0.08)), woodMat);
+      blade.position.set(0.45, 2.15, 0);
+      sg.add(blade);
+      if (sp.motif === 'pennant') {
+        const pen = new THREE.Mesh(track(new THREE.ConeGeometry(0.28, 0.95, 3)), pennantMat);
+        pen.rotation.z = -Math.PI / 2;
+        pen.position.set(0.45, 2.55, 0);
+        pen.userData.phase = sp.x * 0.2;
+        sg.add(pen);
+        animated.pennants.push(pen);
+      } else {
+        const badge = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.32, 0.12)), blueGateMat);
+        badge.position.set(0, 2.55, 0);
+        sg.add(badge);
+      }
+    }
+    group.add(sg);
+  };
+  world.signposts.forEach(buildSignpost);
+
+  // 10. HERO LEANING LANTERN OAK + HANGING WARM LANTERN!
+  const heroOak = world.trees.find((t) => t.kind === 'hero_oak');
+  const heroLeafData: Array<{ x: number; y: number; z: number; scale: number; isEdge: boolean; offset: number }> = [];
+  if (heroOak) {
+    const hg = new THREE.Group();
+    hg.position.set(heroOak.x, heroOak.y, heroOak.z);
+
+    // Sinuous leaning trunk arching gracefully over the path!
+    const trunkCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -0.8, 0),
+      new THREE.Vector3(0.4, 2.2, -0.2),
+      new THREE.Vector3(1.5, 5.2, -0.7),
+      new THREE.Vector3(3.1, 7.6, -1.2),
+      new THREE.Vector3(4.9, 9.2, -1.8),
+    ]);
+    hg.add(new THREE.Mesh(track(new THREE.TubeGeometry(trunkCurve, 18, 0.72, 9, false)), barkMat));
+
+    // Primary reaching limbs
+    const limbs: THREE.Vector3[][] = [
+      [new THREE.Vector3(1.5, 5.2, -0.7), new THREE.Vector3(4.2, 5.8, 1.4), new THREE.Vector3(6.6, 5.4, 2.2)],
+      [new THREE.Vector3(2.4, 6.6, -0.9), new THREE.Vector3(0.2, 8.2, 1.8), new THREE.Vector3(-2.4, 9.4, 2.5)],
+      [new THREE.Vector3(3.1, 7.6, -1.2), new THREE.Vector3(5.6, 9.0, -3.6), new THREE.Vector3(7.4, 9.6, -4.8)],
+      [new THREE.Vector3(1.8, 5.8, -0.8), new THREE.Vector3(-1.4, 7.1, -2.8), new THREE.Vector3(-3.5, 8.2, -3.8)],
+    ];
+    limbs.forEach((pts) => {
+      const lc = new THREE.CatmullRomCurve3(pts);
+      hg.add(new THREE.Mesh(track(new THREE.TubeGeometry(lc, 10, 0.28, 6, false)), barkMat));
+    });
+
+    // Hanging lantern on the overhanging bough framing the path!
+    const lX = 4.4;
+    const lY = 4.65;
+    const lZ = 1.4;
+    const chain = new THREE.Mesh(track(new THREE.CylinderGeometry(0.03, 0.03, 1.1, 5)), ironMat);
+    chain.position.set(lX, lY + 0.65, lZ);
+    hg.add(chain);
+    const lHousing = new THREE.Mesh(track(new THREE.BoxGeometry(0.42, 0.56, 0.42)), lanternGlassMat);
+    lHousing.position.set(lX, lY, lZ);
+    hg.add(lHousing);
+    const lCap = new THREE.Mesh(track(new THREE.ConeGeometry(0.36, 0.24, 4)), ironMat);
+    lCap.position.set(lX, lY + 0.36, lZ);
+    lCap.rotation.y = Math.PI / 4;
+    hg.add(lCap);
+
+    animated.hangingLanternPos.set(heroOak.x + lX, heroOak.y + lY, heroOak.z + lZ);
+
+    // Rich clustered leaf dab anchors around hero oak branches
+    const hRng = createStream(1, world.seed, 'hero_oak_leaves');
+    const crownCenters = [
+      new THREE.Vector3(4.9, 9.6, -1.8),
+      new THREE.Vector3(6.2, 6.4, 2.0),
+      new THREE.Vector3(-1.8, 9.2, 2.1),
+      new THREE.Vector3(6.6, 9.6, -4.1),
+      new THREE.Vector3(-2.6, 8.2, -3.2),
+      new THREE.Vector3(2.8, 10.6, -0.5),
+      new THREE.Vector3(1.2, 9.4, 0.4),
+    ];
+    crownCenters.forEach((cc) => {
+      for (let i = 0; i < 34; i++) {
+        const th = hRng.range(0, Math.PI * 2);
+        const ph = hRng.range(-0.6, 0.9);
+        const r = hRng.range(0.5, 2.8);
+        heroLeafData.push({
+          x: heroOak.x + cc.x + Math.cos(th) * Math.cos(ph) * r,
+          y: heroOak.y + cc.y + Math.sin(ph) * r * 0.72,
+          z: heroOak.z + cc.z + Math.sin(th) * Math.cos(ph) * r,
+          scale: hRng.range(1.15, 2.35),
+          isEdge: r > 1.75 || ph > 0.35,
+          offset: hRng.next(),
+        });
+      }
+    });
+
+    group.add(hg);
+  }
+
+  // 11. INSTANCED TREE TRUNKS & ROCKS
+  const otherTrees = world.trees.filter((t) => t.kind !== 'hero_oak');
+  const darkTrees = otherTrees.filter((t) => t.kind !== 'birch');
+  const birchTrees = otherTrees.filter((t) => t.kind === 'birch');
+
+  const trunkGeo = track(new THREE.CylinderGeometry(0.42, 1.0, 1.0, 7));
+  trunkGeo.translate(0, 0.5, 0);
+
+  const dummy = new THREE.Object3D();
+  const buildTrunkInstances = (list: typeof otherTrees, mat: THREE.Material) => {
+    if (list.length === 0) return;
+    const im = new THREE.InstancedMesh(trunkGeo, mat, list.length);
+    list.forEach((t, idx) => {
+      dummy.position.set(t.x, t.y - 0.35, t.z);
+      dummy.rotation.set(t.leanZ, t.yaw, -t.leanX);
+      const h = t.kind === 'spruce' ? t.height * 0.72 : t.height * 0.62;
+      dummy.scale.set(t.trunkRadius, h, t.trunkRadius);
+      dummy.updateMatrix();
+      im.setMatrixAt(idx, dummy.matrix);
+    });
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+    group.add(im);
+  };
+  buildTrunkInstances(darkTrees, barkMat);
+  buildTrunkInstances(birchTrees, birchBarkMat);
+
+  // Soft contact shadow discs under trees
+  const shadowMat = track(
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadow,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.58,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    }),
+  );
+  const shadowGeo = track(new THREE.PlaneGeometry(1, 1));
+  shadowGeo.rotateX(-Math.PI / 2);
+  const shadowIm = new THREE.InstancedMesh(shadowGeo, shadowMat, world.trees.length);
+  world.trees.forEach((t, idx) => {
+    dummy.position.set(t.x, t.y + 0.08, t.z);
+    dummy.rotation.set(0, t.yaw, 0);
+    const s = t.crownRadius * 2.1;
+    dummy.scale.set(s, 1, s);
+    dummy.updateMatrix();
+    shadowIm.setMatrixAt(idx, dummy.matrix);
+  });
+  shadowIm.instanceMatrix.needsUpdate = true;
+  shadowIm.computeBoundingSphere();
+  group.add(shadowIm);
+
+  // Instanced rocks & river stones
+  const rockGeo = track(new THREE.DodecahedronGeometry(1.0, 1));
+  const rockIm = new THREE.InstancedMesh(rockGeo, stoneMat, world.rocks.length);
+  world.rocks.forEach((r, idx) => {
+    dummy.position.set(r.x, r.y + r.scaleY * 0.25, r.z);
+    dummy.rotation.set(0.15, r.yaw, 0.1);
+    dummy.scale.set(r.scaleX, r.scaleY, r.scaleZ);
+    dummy.updateMatrix();
+    rockIm.setMatrixAt(idx, dummy.matrix);
+  });
+  rockIm.instanceMatrix.needsUpdate = true;
+  rockIm.computeBoundingSphere();
+  group.add(rockIm);
+
+  // 12. INSTANCED OIL-PAINT FOLIAGE DAB CANOPY (All trees including Hero Oak!)
+  const fRng = createStream(1, world.seed, 'foliage_dabs');
+  const foliageRecords: FoliageInstanceRecord[] = [];
+  const foliageMatrices: THREE.Matrix4[] = [];
+
+  const pushDab = (
+    x: number,
+    y: number,
+    z: number,
+    sx: number,
+    sy: number,
+    kind: 0 | 1 | 2,
+    colorSlot: 0 | 1 | 2 | 3,
+    treeColorOffset: number,
+    seasonOffset: number,
+  ) => {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(fRng.range(-0.55, 0.55), fRng.range(0, Math.PI * 2), fRng.range(-0.45, 0.45));
+    dummy.scale.set(sx, sy, 1);
+    dummy.updateMatrix();
+    foliageMatrices.push(dummy.matrix.clone());
+    foliageRecords.push({ kind, colorSlot, treeColorOffset, seasonOffset });
+  };
+
+  heroLeafData.forEach((d) => {
+    const slot: 0 | 1 | 2 = d.isEdge ? 2 : d.offset > 0.45 ? 1 : 0;
+    pushDab(d.x, d.y, d.z, d.scale * 1.15, d.scale * 0.85, 0, slot, 0.65, d.offset);
+  });
+
+  otherTrees.forEach((t) => {
+    if (t.kind === 'spruce') {
+      // Tiered conical dark spruce masses holding thick snow in winter!
+      const layers = quality === 'low' ? 12 : 16;
+      for (let i = 0; i < layers; i++) {
+        const u = i / layers;
+        const y = t.y + t.height * (0.24 + u * 0.74);
+        const rad = t.crownRadius * (1 - u * 0.82);
+        const ang = i * 2.399 + t.yaw;
+        pushDab(
+          t.x + Math.cos(ang) * rad * 0.55,
+          y,
+          t.z + Math.sin(ang) * rad * 0.55,
+          (2.8 - u * 1.4) * t.scale,
+          (1.8 - u * 0.6) * t.scale,
+          1,
+          u > 0.55 ? 1 : 0,
+          t.colorOffset,
+          t.seasonOffset,
+        );
+      }
+    } else if (t.kind === 'orchard') {
+      const dabs = 9;
+      for (let i = 0; i < dabs; i++) {
+        const th = fRng.range(0, Math.PI * 2);
+        const r = fRng.range(0.2, t.crownRadius * 0.78);
+        const y = t.y + t.height * 0.68 + fRng.range(-0.6, 1.4);
+        pushDab(
+          t.x + Math.cos(th) * r,
+          y,
+          t.z + Math.sin(th) * r,
+          fRng.range(1.6, 2.5) * t.scale,
+          fRng.range(1.2, 1.8) * t.scale,
+          2,
+          i > 5 ? 3 : i % 2 === 0 ? 1 : 0,
+          t.colorOffset,
+          t.seasonOffset,
+        );
+      }
+    } else {
+      const dabs = quality === 'low' ? 11 : 15;
+      for (let i = 0; i < dabs; i++) {
+        const th = fRng.range(0, Math.PI * 2);
+        const ph = fRng.range(-0.45, 0.92);
+        const r = fRng.range(0.3, t.crownRadius * 0.92);
+        pushDab(
+          t.x + Math.cos(th) * Math.cos(ph) * r + t.leanX * t.height * 0.45,
+          t.y + t.height * 0.65 + Math.sin(ph) * t.crownRadius * 0.65,
+          t.z + Math.sin(th) * Math.cos(ph) * r + t.leanZ * t.height * 0.45,
+          fRng.range(2.2, 3.6) * t.scale,
+          fRng.range(1.6, 2.5) * t.scale,
+          0,
+          ph > 0.35 ? 2 : t.colorOffset > 0.5 ? 1 : 0,
+          t.colorOffset,
+          t.seasonOffset,
+        );
+      }
+    }
+  });
+
+  const foliageGeo = track(new THREE.PlaneGeometry(1, 1));
+  const seasonOffsetArr = new Float32Array(foliageRecords.length);
+  const kindArr = new Float32Array(foliageRecords.length);
+  foliageRecords.forEach((rec, i) => {
+    seasonOffsetArr[i] = rec.seasonOffset;
+    kindArr[i] = rec.kind;
+  });
+  foliageGeo.setAttribute('aSeasonOffset', new THREE.InstancedBufferAttribute(seasonOffsetArr, 1));
+  foliageGeo.setAttribute('aKind', new THREE.InstancedBufferAttribute(kindArr, 1));
+
+  const foliageMat = track(createFoliageStrokeMaterial(textures.atlas, uniforms, 2, 0));
+  const foliageIm = new THREE.InstancedMesh(foliageGeo, foliageMat, foliageRecords.length);
+  foliageMatrices.forEach((m, i) => foliageIm.setMatrixAt(i, m));
+  foliageIm.instanceMatrix.needsUpdate = true;
+  foliageIm.computeBoundingSphere();
+  group.add(foliageIm);
+
+  // 13. INSTANCED GRASS BLADE STROKES & SEASONAL CROP / REED BANDS
+  const gRng = createStream(1, world.seed, 'grass_strokes');
+  const targetGrass = quality === 'low' ? 3200 : quality === 'high' ? 6800 : 4800;
+  interface GrassRec {
+    isCrop: boolean;
+    cropSlot: 0 | 1 | 2;
+    isReed: boolean;
+    tint: number;
+  }
+  const grassRecs: GrassRec[] = [];
+  const grassMatrices: THREE.Matrix4[] = [];
+
+  const grassGeo = track(new THREE.PlaneGeometry(0.9, 0.92));
+  grassGeo.translate(0, 0.44, 0);
+
+  // Dense foreground tufts around Lantern Oak, Stonebow approaches, and Mill Green!
+  const addGrassAround = (cx: number, cz: number, rad: number, count: number, isReed = false) => {
+    for (let i = 0; i < count; i++) {
+      const a = gRng.range(0, Math.PI * 2);
+      const r = Math.sqrt(gRng.next()) * rad;
+      const x = cx + Math.cos(a) * r;
+      const z = cz + Math.sin(a) * r;
+      if (world.roadInfoAt(x, z).factor > 0.25) continue;
+      if (!isReed && world.riverInfoAt(x, z).distToEdge < 0.8) continue;
+      const y = world.terrainHeightAt(x, z);
+      const s = isReed ? gRng.range(1.1, 1.8) : gRng.range(0.55, 1.25);
+      dummy.position.set(x, y - 0.06, z);
+      dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.14, 0.14));
+      dummy.scale.set(s, s * (isReed ? 1.5 : 1.0), s);
+      dummy.updateMatrix();
+      grassMatrices.push(dummy.matrix.clone());
+      grassRecs.push({ isCrop: false, cropSlot: 0, isReed, tint: gRng.next() });
+    }
+  };
+
+  addGrassAround(world.spawn.x, world.spawn.z, 34, 480);
+  addGrassAround(world.bridges[0].x, world.bridges[0].z, 40, 420);
+  addGrassAround(world.landmarks.mill_green.x, world.landmarks.mill_green.z, 48, 420);
+  addGrassAround(world.landmarks.copper_wood.x, world.landmarks.copper_wood.z, 48, 360);
+
+  // Cattail / reed rim around Reedwater pond!
+  for (let i = 0; i < 190; i++) {
+    const a = (i / 190) * Math.PI * 2 + gRng.range(-0.08, 0.08);
+    const rx = world.pond.x + Math.cos(a) * (world.pond.radiusX + gRng.range(-1.2, 2.5));
+    const rz = world.pond.z + Math.sin(a) * (world.pond.radiusZ + gRng.range(-1.2, 2.5));
+    const ry = world.terrainHeightAt(rx, rz);
+    dummy.position.set(rx, Math.max(ry, world.pond.waterY - 0.3), rz);
+    dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.1, 0.1));
+    dummy.scale.set(1.1, gRng.range(1.6, 2.5), 1.1);
+    dummy.updateMatrix();
+    grassMatrices.push(dummy.matrix.clone());
+    grassRecs.push({ isCrop: false, cropSlot: 0, isReed: true, tint: gRng.next() });
+  }
+
+  // Ribbon Fields bright crop bands!
+  world.terraces.forEach((t, tIdx) => {
+    const slot = (tIdx % 3) as 0 | 1 | 2;
+    for (let i = 0; i < 120; i++) {
+      const localX = gRng.range(-t.length * 0.45, t.length * 0.45);
+      const localZ = gRng.range(1.4, 7.2);
+      const cosY = Math.cos(t.yaw);
+      const sinY = Math.sin(t.yaw);
+      const wx = t.x + localX * cosY + localZ * sinY;
+      const wz = t.z - localX * sinY + localZ * cosY;
+      if (world.roadInfoAt(wx, wz).factor > 0.35) continue;
+      dummy.position.set(wx, world.terrainHeightAt(wx, wz) - 0.05, wz);
+      dummy.rotation.set(0, gRng.range(0, Math.PI * 2), 0);
+      dummy.scale.set(1.1, gRng.range(0.85, 1.35), 1.1);
+      dummy.updateMatrix();
+      grassMatrices.push(dummy.matrix.clone());
+      grassRecs.push({ isCrop: true, cropSlot: slot, isReed: false, tint: gRng.next() });
+    }
+  });
+
+  // Scatter remaining valley meadow strokes
+  while (grassMatrices.length < targetGrass) {
+    const x = gRng.range(-235, 245);
+    const z = gRng.range(-235, 210);
+    if (world.roadInfoAt(x, z).factor > 0.25) continue;
+    if (world.riverInfoAt(x, z).distToEdge < 1.2) continue;
+    const s = gRng.range(0.7, 1.35);
+    dummy.position.set(x, world.terrainHeightAt(x, z) - 0.06, z);
+    dummy.rotation.set(0, gRng.range(0, Math.PI * 2), 0);
+    dummy.scale.set(s, s, s);
+    dummy.updateMatrix();
+    grassMatrices.push(dummy.matrix.clone());
+    grassRecs.push({ isCrop: false, cropSlot: 0, isReed: false, tint: gRng.next() });
+  }
+
+  const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms));
+  const grassIm = new THREE.InstancedMesh(grassGeo, grassMat, grassMatrices.length);
+  grassMatrices.forEach((m, i) => grassIm.setMatrixAt(i, m));
+  grassIm.instanceMatrix.needsUpdate = true;
+  grassIm.computeBoundingSphere();
+  group.add(grassIm);
+
+  // Reusable color updater so switching seasons NEVER recreates geometry!
+  const tempColor = new THREE.Color();
+  const updateSeasonColors = (season: Season) => {
+    const pal = SEASON_PALETTES[season];
+    uniforms.uGrassDark.value.copy(pal.grassDark);
+    uniforms.uGrassMid.value.copy(pal.grassMid);
+    uniforms.uGrassLight.value.copy(pal.grassLight);
+    uniforms.uRoadMid.value.copy(pal.roadMid);
+    uniforms.uRoadTrack.value.copy(pal.roadTrack);
+    uniforms.uWaterDeep.value.copy(pal.waterDeep);
+    uniforms.uWaterShallow.value.copy(pal.waterShallow);
+    uniforms.uSnowFactor.value = pal.snowFactor;
+    uniforms.uLeafLoss.value = pal.leafLoss;
+
+    foliageRecords.forEach((rec, i) => {
+      if (rec.kind === 1) {
+        tempColor.copy(pal.spruceDark).lerp(pal.spruceLight, rec.colorSlot === 1 ? 0.85 : rec.treeColorOffset * 0.45);
+      } else if (rec.kind === 2) {
+        tempColor.copy(rec.colorSlot === 3 ? pal.blossom : pal.leafA).lerp(pal.leafB, rec.treeColorOffset * 0.6);
+      } else {
+        if (rec.colorSlot === 2) {
+          tempColor.copy(pal.leafC);
+        } else {
+          tempColor.copy(pal.leafA).lerp(pal.leafB, rec.colorSlot === 1 ? 0.78 : rec.treeColorOffset * 0.65);
+        }
+      }
+      // Subtle per-stroke hue variation
+      tempColor.offsetHSL((rec.seasonOffset - 0.5) * 0.04, 0, (rec.treeColorOffset - 0.5) * 0.08);
+      foliageIm.setColorAt(i, tempColor);
+    });
+    if (foliageIm.instanceColor) foliageIm.instanceColor.needsUpdate = true;
+
+    grassRecs.forEach((rec, i) => {
+      if (rec.isCrop) {
+        tempColor.copy(rec.cropSlot === 0 ? pal.cropColorA : rec.cropSlot === 1 ? pal.cropColorB : pal.cropColorC);
+      } else if (rec.isReed) {
+        tempColor.copy(pal.grassDark).lerp(new THREE.Color('#7a6a44'), season === 'autumn' || season === 'winter' ? 0.65 : 0.2);
+      } else {
+        tempColor.copy(pal.grassMid).lerp(pal.grassLight, rec.tint * 0.75);
+      }
+      grassIm.setColorAt(i, tempColor);
+    });
+    if (grassIm.instanceColor) grassIm.instanceColor.needsUpdate = true;
+  };
+
+  updateSeasonColors('autumn');
+
+  const updateQuality = (q: QualityPreset) => {
+    const ratio = q === 'low' ? 0.65 : q === 'high' ? 1.0 : 0.85;
+    grassIm.count = Math.floor(grassMatrices.length * ratio);
+  };
+  updateQuality(quality);
+
+  return {
+    group,
+    skyMesh,
+    animated,
+    updateSeasonColors,
+    updateQuality,
+    dispose: () => {
+      disposables.forEach((d) => d.dispose());
+    },
+  };
+}
+
+function trackAndReturn<T extends { dispose: () => void } & THREE.Mesh>(
+  mesh: T,
+  track: <U extends { dispose: () => void }>(item: U) => U,
+): T {
+  track(mesh.geometry);
+  return mesh;
+}
