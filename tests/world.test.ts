@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateWorld, validateWorld } from '../src/world/generate';
+import { createClearanceIndex } from '../src/world/clearance';
 import { normalizeSeed } from '../src/world/rng';
 import { advanceClock, createDefaultEnvironment, formatClockTime } from '../src/environment/clock';
 import { parseShareParams, validateSaveGame } from '../src/storage/save';
@@ -58,6 +59,32 @@ describe('procedural valley generation', () => {
       const report = validateWorld(generateWorld(seed));
       expect(report.valid, `Seed ${seed} failed: ${report.issues.join(', ')}`).toBe(true);
     }
+  });
+});
+
+describe('environment collision coverage', () => {
+  it('blocks every rendered fence segment and retaining wall', () => {
+    const world = generateWorld(2718);
+    const isClear = createClearanceIndex(world.colliders);
+
+    expect(world.fences.length).toBeGreaterThan(0);
+    for (const fence of world.fences) {
+      const x = (fence.x1 + fence.x2) * 0.5;
+      const z = (fence.z1 + fence.z2) * 0.5;
+      expect(isClear(x, z), `Missing ${fence.kind} collider at ${x}, ${z}`).toBe(false);
+    }
+
+    expect(world.terraces.length).toBeGreaterThan(0);
+    for (const wall of world.terraces) {
+      expect(isClear(wall.x, wall.z), 'Missing terrace retaining-wall collider').toBe(false);
+    }
+  });
+
+  it('keeps the Lantern Oak spawn and parked bicycle clear of new props', () => {
+    const world = generateWorld(2718);
+    const isClear = createClearanceIndex(world.colliders);
+    expect(isClear(world.spawn.x, world.spawn.z)).toBe(true);
+    expect(isClear(world.initialBike.x, world.initialBike.z)).toBe(true);
   });
 });
 
