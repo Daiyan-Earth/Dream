@@ -1,3 +1,4 @@
+import { createClearanceIndex } from '../world/clearance';
 import * as THREE from 'three';
 import {
   BikeState,
@@ -202,6 +203,9 @@ export class PaintedValleyEngine {
   private frameId = 0;
   private disposed = false;
   private lastTime = 0;
+  private obstacleFree!: ReturnType<typeof createClearanceIndex>;
+  private stoppingToPark = false;
+  private parkBlocked = false;
   private accumulator = 0;
   private saveTimer = 0;
   private hudTimer = 0;
@@ -350,6 +354,8 @@ export class PaintedValleyEngine {
   private loadWorld(seed: number, resetActors: boolean) {
     const cleanSeed = normalizeSeed(seed);
     this.world = generateWorld(cleanSeed);
+    this.obstacleFree = createClearanceIndex(this.world.colliders);
+    this.stoppingToPark = this.parkBlocked = false;
     this.presets = buildCameraPresets(this.world);
 
     if (this.worldVisuals) {
@@ -867,6 +873,7 @@ export class PaintedValleyEngine {
     this.traveler.vx = 0;
     this.traveler.vz = 0;
     this.traveler.speed = 0;
+    this.stoppingToPark = this.parkBlocked = false;
     this.bike.mounted = false;
     this.bike.speed = 0;
     this.activePreset = null;
@@ -892,6 +899,7 @@ export class PaintedValleyEngine {
     this.bike.y = this.world.surfaceHeightAt(tx, tz);
     this.bike.yaw = this.traveler.yaw;
     this.bike.speed = 0;
+    this.stoppingToPark = this.parkBlocked = false;
     this.bike.mounted = false;
     if (this.traveler.mode === 'bike') {
       this.traveler.mode = 'foot';
@@ -944,23 +952,11 @@ export class PaintedValleyEngine {
   triggerMountOrDismount() {
     this.audio.unlock(this.settings);
     if (this.traveler.mode === 'bike') {
-      // Allow dismounting cleanly when slow; apply gentle brake stop if moving.
-      if (Math.abs(this.bike.speed) > 2.6) {
-        this.bike.speed *= 0.45;
+      if (Math.abs(this.bike.speed) > 0.25) {
+        this.stoppingToPark = true;
+        return;
       }
-      this.bike.speed = 0;
-      this.bike.mounted = false;
-      this.traveler.mode = 'foot';
-      const rightX = Math.cos(this.bike.yaw);
-      const rightZ = -Math.sin(this.bike.yaw);
-      const leftX = this.bike.x - rightX * 0.95;
-      const leftZ = this.bike.z - rightZ * 0.95;
-      this.traveler.x = this.isPositionClear(leftX, leftZ) ? leftX : this.bike.x + rightX * 0.95;
-      this.traveler.z = this.isPositionClear(leftX, leftZ) ? leftZ : this.bike.z + rightZ * 0.95;
-      this.traveler.y = this.world.surfaceHeightAt(this.traveler.x, this.traveler.z);
-      this.traveler.yaw = this.bike.yaw;
-      this.emitHud();
-      void this.saveNow();
+      this.finishParking();
       return;
     }
 
@@ -976,6 +972,28 @@ export class PaintedValleyEngine {
       this.emitHud();
       void this.saveNow();
     }
+  }
+
+  private finishParking() {
+    this.stoppingToPark = false;
+    const b = this.bike;
+    b.speed = b.leanAngle = 0;
+    b.pedaling = false;
+    for (const side of [-0.95, 0.95]) {
+      const x = b.x + Math.cos(b.yaw) * side;
+      const z = b.z - Math.sin(b.yaw) * side;
+      if (!this.isPositionClear(x,z)) continue;
+      const y = this.world.surfaceHeightAt(x,z);
+      if (Math.abs(y - b.y) > 0.45) continue;
+      b.mounted = false;
+      this.parkBlocked = false;
+      Object.assign(this.traveler, { mode: 'foot', x, y, z, yaw: b.yaw, speed: 0, vx: 0, vz: 0 });
+      this.emitHud();
+      void this.saveNow();
+      return;
+    }
+    this.parkBlocked = true;
+    this.emitHud();
   }
 
   triggerBell() {
@@ -1004,21 +1022,7 @@ export class PaintedValleyEngine {
     if (Math.abs(x) > this.world.halfSize - 18 || Math.abs(z) > this.world.halfSize - 18) return false;
     if (!this.world.isWalkableWater(x, z)) return false;
 
-    // Simple radius clearance against trees, buildings, fountain, cabin
-    for (const c of this.world.colliders) {
-      if (c.kind === 'circle') {
-        if (Math.hypot(x - c.x, z - c.z) < (c.radius ?? 0.5) + 0.45) return false;
-      } else {
-        const dx = x - c.x;
-        const dz = z - c.z;
-        const cos = Math.cos(-(c.yaw ?? 0));
-        const sin = Math.sin(-(c.yaw ?? 0));
-        const lx = Math.abs(dx * cos - dz * sin);
-        const lz = Math.abs(dx * sin + dz * cos);
-        if (lx < (c.halfW ?? 2) + 0.45 && lz < (c.halfD ?? 2) + 0.45) return false;
-      }
-    }
-    return true;
+    return this.obstacleFree(x, z);
   }
 
   private resolveMove(curX: number, curZ: number, nextX: number, nextZ: number): { x: number; z: number } {
@@ -1225,6 +1229,8 @@ export class PaintedValleyEngine {
 
   private stepBicycle(dt: number, input: InputState) {
     const b = this.bike;
+    if (this.stoppingToPark) input = { ...input, brake: true, forward: 0, right: 0 };
+    if (input.forward) this.parkBlocked = false;
     b.pedaling = input.forward > 0.05 && !input.brake;
     b.braking = input.forward < -0.05 || input.brake;
 
@@ -1255,7 +1261,10 @@ export class PaintedValleyEngine {
       accel -= (b.speed > 0.2 ? 10.0 : 2.6) * Math.abs(input.forward);
     }
 
-    b.speed = clamp(b.speed + accel * dt, -2.0, 11.2);
+    b.speed = this.stoppingToPark
+      ? Math.sign(b.speed) * Math.max(0, Math.abs(b.speed) - 9 * dt)
+      : clamp(b.speed + accel * dt, -2.0, 11.2);
+    if (this.stoppingToPark && !b.speed) return this.finishParking();
     if (!b.pedaling && !b.braking && Math.abs(b.speed) < 0.08 && Math.abs(slope) < 0.03) {
       b.speed = 0;
     }
@@ -1519,7 +1528,7 @@ export class PaintedValleyEngine {
     if (this.traveler.mode === 'sitting') {
       contextPrompt = 'E · Stand up';
     } else if (this.traveler.mode === 'bike') {
-      contextPrompt = 'B · Dismount  ·  F · Ring bell';
+      contextPrompt = this.parkBlocked ? 'No room to park · Move to a clear spot' : this.stoppingToPark ? 'Braking…' : 'B · Dismount  ·  F · Ring bell';
     } else if (nearSeat) {
       contextPrompt = `E · Sit at ${nearSeat.label}`;
     } else if (nearBike) {

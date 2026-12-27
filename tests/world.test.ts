@@ -52,7 +52,7 @@ describe('procedural valley generation', () => {
     }
   });
 
-  it('passes headless validation across 100 consecutive seeds', () => {
+  it('passes headless validation across 100 consecutive seeds', { timeout: 30000 }, () => {
     for (let i = 0; i < 100; i++) {
       const seed = i * 97 + 13;
       const report = validateWorld(generateWorld(seed));

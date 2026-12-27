@@ -1,3 +1,4 @@
+import { createClearanceIndex } from './clearance';
 import {
   BridgeSpec,
   Building,
@@ -469,6 +470,17 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     },
   ];
 
+  // One engineering profile for the causeway, both ramps and the first ride.
+  // Using longitudinal distance along Z bounds grade even on the bends.
+  const mainProfile = (z: number) => {
+    const dz = z - bridges[0].z;
+    const plateau = dz > 0 ? lmDefs.lantern_oak.z - 9 : lmDefs.mill_green.z + 17;
+    const run = Math.abs(plateau - bridges[0].z) - bridges[0].length / 2;
+    return stonebowDeckY + 0.089 * clamp(Math.abs(dz) - bridges[0].length / 2, 0, run);
+  };
+  flattenPads[0].targetY = mainProfile(lmDefs.mill_green.z);
+  flattenPads[1].targetY = mainProfile(lmDefs.lantern_oak.z);
+
   const deckHeightAt = (x: number, z: number): number | null => {
     for (let i = 0; i < bridges.length; i++) {
       const b = bridges[i];
@@ -482,9 +494,10 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
         if (Math.abs(along) <= halfSpan) {
           // Gentle classic stone arch rise at center!
           const u = along / halfSpan;
-          const archRise = (1 - u * u) * (b.kind === 'stone' ? 1.15 : 0.45);
+          const archRise = (1 - u * u) * (b.kind === 'stone' ? 0.38 : 0.26);
           return b.deckY + archRise;
         }
+        if (b.kind === 'stone') return mainProfile(z);
         // Smooth ramp blending into terrain outside bridge span.
         const sign = along >= 0 ? 1 : -1;
         const endX = b.x + b.dirX * sign * (halfSpan + b.approachLength);
@@ -540,7 +553,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
         { x: mainB.x + 12 + wJitter(6), z: 5 },
         { x: 26 + wJitter(8), z: -26 },
         { x: lmDefs.mill_green.x - 4, z: lmDefs.mill_green.z + 18 },
-        { x: lmDefs.mill_green.x, z: lmDefs.mill_green.z },
+        { x: lmDefs.mill_green.x, z: lmDefs.mill_green.z + 5 },
       ],
     },
     {
@@ -597,8 +610,12 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
         { x: -158 + wJitter(12), z: -185 },
         { x: -195 + wJitter(10), z: -122 },
         { x: -210 + wJitter(8), z: -60 },
-        { x: pondX + 4, z: pondZ - 26 },
-        { x: pondX + 34, z: pondZ + 12 },
+        // The river enters from the east. Follow the west bank to the
+        // outlet, then cross it once, west to east on the wooden deck.
+        { x: pondX - 18, z: pondZ - 34 },
+        { x: pondX - 36, z: pondZ - 12 },
+        { x: pondX - 37, z: pondZ + 8 },
+        { x: pondX - 31, z: pondZ + 23 },
       ],
     },
     {
@@ -608,11 +625,13 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       kind: 'cycle',
       width: 2.4,
       ctrl: [
-        { x: pondX + 34, z: pondZ + 16 },
-        { x: pondX + 18, z: westB.z },
-        { x: westB.x, z: westB.z },
-        { x: westB.x - 22, z: westB.z + 18 },
-        { x: westB.x - 16, z: 112 },
+        { x: pondX - 31, z: pondZ + 23 },
+        { x: westB.x - 19, z: westB.z },
+        { x: westB.x - 12, z: westB.z },
+        { x: westB.x + 12, z: westB.z },
+        { x: westB.x + 19, z: westB.z },
+        { x: westB.x + 28, z: westB.z + 25 },
+        { x: westB.x + 34, z: 122 },
         { x: lmDefs.copper_wood.x, z: lmDefs.copper_wood.z },
       ],
     },
@@ -663,7 +682,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     return {
       ...rd,
       pts,
-      bounds: computePolyBounds(pts, rd.width + 2.5),
+      bounds: computePolyBounds(pts, rd.kind === 'main' ? 25 : rd.width + 2.5),
     };
   });
 
@@ -674,6 +693,14 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       const rl = rawRoadLines[i];
       if (rl.kind === 'foot' || !inBounds(x, z, rl.bounds)) continue;
       const n = nearestOnPolyline(x, z, rl.pts);
+      if (rl.kind === 'main') {
+        // Leave the channel under the deck open. Grade the banks with broad shoulders.
+        const bank = smoothstep(6.5, 12, Math.abs(z - mainB.z));
+        const weight = (1 - smoothstep(8, 24, n.dist)) * bank;
+        h += (mainProfile(z) - h) * weight;
+        if (weight === 1) return h;
+        continue;
+      }
       if (n.dist < rl.width * 0.85) {
         const rDist = inBounds(x, z, riverBounds) ? nearestOnPolyline(x, z, river).dist : 99;
         const oDist = inBounds(x, z, outletBounds) ? nearestOnPolyline(x, z, outlet).dist : 99;
@@ -739,7 +766,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   const surfaceHeightAt = (x: number, z: number): number => {
     const deck = deckHeightAt(x, z);
     const ground = terrainHeightAt(x, z);
-    if (deck !== null && deck >= ground - 0.15) return deck;
+    if (deck !== null) return deck;
     const jetty = jettyHeightAt(x, z);
     if (jetty !== null && jetty >= ground) return jetty;
     return ground;
@@ -921,7 +948,6 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   // Helper to check road/bridge/water clearance for props (AABB-guarded).
   const isClearOfRoads = (x: number, z: number, minPad = 1.6): boolean => {
     for (let i = 0; i < roads.length; i++) {
-      if (!inBounds(x, z, roadBounds[i])) continue;
       const r = roads[i];
       if (nearestOnPolyline(x, z, r.points).dist < r.width * 0.5 + minPad) return false;
     }
@@ -1022,7 +1048,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     const jz = seed === 2718 ? 0 : bRng.range(-2.2, 2.2);
     const bx = lmDefs.mill_green.x + vl.dx + jx;
     const bz = lmDefs.mill_green.z + vl.dz + jz;
-    if (!isClearOfRoads(bx, bz, 2.6)) return;
+    if (!isClearOfRoads(bx, bz, Math.hypot(vl.w, vl.d) / 2 + 0.5)) return;
     const by = terrainHeightAt(bx, bz);
     const yaw = Math.atan2(lmDefs.mill_green.x - bx, lmDefs.mill_green.z - bz);
     buildings.push({
@@ -1061,6 +1087,8 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     { x: lmDefs.ribbon_fields.x - 36, z: lmDefs.ribbon_fields.z + 24, yaw: 0.9 },
   ];
   farmCoords.forEach((fc, idx) => {
+    // Shift the farm into the adjoining field if a seeded bend occupies its plot.
+    for (let i = 0; i < 12 && !isClearOfRoads(fc.x, fc.z, 7); i++) fc.z += idx ? 3 : -3;
     const fy = terrainHeightAt(fc.x, fc.z);
     buildings.push({
       id: `farmstead_${idx}`,
@@ -1518,7 +1546,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   // Facing north-northeast directly along the opening road toward bridge and windmill!
   const spawnYaw = Math.PI - 0.14; // Three.js model forward +Z rotated toward -Z/east
 
-  const bikeX = lmDefs.lantern_oak.x + 2.35;
+  const bikeX = lmDefs.lantern_oak.x + 1.85;
   const bikeZ = lmDefs.lantern_oak.z - 2.2;
   const bikeY = surfaceHeightAt(bikeX, bikeZ);
 
@@ -1562,7 +1590,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     terraces,
     colliders,
     spawn: { x: spawnX, y: spawnY, z: spawnZ, yaw: spawnYaw },
-    initialBike: { x: bikeX, y: bikeY, z: bikeZ, yaw: -0.2 },
+    initialBike: { x: bikeX, y: bikeY, z: bikeZ, yaw: spawnYaw },
     archLandmark,
     terrainHeightAt,
     terrainNormalAt,
@@ -1634,6 +1662,33 @@ export function validateWorld(world: WorldSpec): ValidationReport {
   const maxMainGrade = world.roads
     .filter((r) => r.kind === 'main')
     .reduce((m, r) => Math.max(m, r.maxGrade), 0);
+
+  const free = createClearanceIndex(world.colliders);
+  if (maxMainGrade > 0.10) issues.push('Main road grade exceeds 10%');
+  for (const road of world.roads) {
+    if (road.kind === 'foot') continue;
+    // The graph can be connected while the track itself crosses deep water.
+    for (let i = 1; i < road.points.length; i++) {
+      const a = road.points[i - 1], b = road.points[i];
+      const steps = Math.ceil(b.dist - a.dist);
+      let blocked = false;
+      for (let j = 0; j <= steps; j++) {
+        const t = j / Math.max(1, steps);
+        const x = a.x + (b.x-a.x)*t, z = a.z + (b.z-a.z)*t;
+        if (!free(x,z)) {
+          issues.push(road.id + ' blocked by an obstacle near ' + Math.round(a.dist) + ' m');
+          blocked = true;
+          break;
+        }
+        if (!world.isWalkableWater(x,z)) {
+          issues.push(road.id + ' intersects deep water near ' + Math.round(a.dist) + ' m');
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) break;
+    }
+  }
 
   // Simple mill visibility check from spawn eye height (1.6m).
   const mill = world.buildings.find((b) => b.kind === 'windmill');
