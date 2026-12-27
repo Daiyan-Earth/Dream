@@ -520,3 +520,9 @@ select:focus-visible {
   background: #fffdf8;
   box-shadow: var(--shadow);
 }
+
+/* Keep the touch recovery control. On desktop, leave a clean camera view
+   until the pointer or keyboard focus returns to the corner. */
+@media (hover: hover) and (pointer: fine) {
+  .pv-restore-ui:not(:hover):not(:focus-visible) { opacity: 0; }
+}

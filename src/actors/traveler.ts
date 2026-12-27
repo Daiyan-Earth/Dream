@@ -1,3 +1,4 @@
+import { pedalTarget, reach } from './contact';
 import * as THREE from 'three';
 import { TravelerState } from '../types';
 import { PaintTextures } from '../paint/atlas';
@@ -14,6 +15,7 @@ export interface TravelerRig {
     lanternLevel: number,
     bikeSteer: number,
     bikeLean: number,
+    bikePitch?: number,
   ) => void;
   dispose: () => void;
 }
@@ -335,7 +337,7 @@ export function createTravelerRig(
 
     shoulder.add(elbow);
     torso.add(shoulder);
-    return { shoulder, elbow };
+    return { shoulder, elbow, side };
   };
 
   const armL = makeArm(-1);
@@ -378,7 +380,7 @@ export function createTravelerRig(
 
     hip.add(knee);
     pelvis.add(hip);
-    return { hip, knee };
+    return { hip, knee, bootFoot, side };
   };
 
   const legL = makeLeg(-1);
@@ -422,6 +424,10 @@ export function createTravelerRig(
     scarfGeo.computeVertexNormals();
   };
 
+  const legs = [legL,legR], arms = [armL,armR];
+  const target = new THREE.Vector3(), pole = new THREE.Vector3();
+  const pivot = new THREE.Vector3(0,0.92,0.33), up = new THREE.Vector3(0,1,0);
+  const inverseTorso = new THREE.Quaternion();
   const updatePose = (
     state: TravelerState,
     pedalAngle: number,
@@ -429,10 +435,18 @@ export function createTravelerRig(
     lanternLevel: number,
     bikeSteer: number,
     bikeLean: number,
+    bikePitch = 0,
   ) => {
     group.position.set(state.x, state.y, state.z);
     group.rotation.order = 'YXZ';
     group.rotation.y = state.yaw;
+    group.rotation.x = state.mode === 'bike' ? bikePitch : 0;
+    if (state.mode !== 'bike') {
+      for (const leg of legs) {
+        leg.bootFoot.quaternion.identity();
+        leg.bootFoot.position.set(0,-0.415,0.055);
+      }
+    }
     group.rotation.z = state.mode === 'bike' ? bikeLean : 0;
 
     lanternGlow.visible = true;
@@ -460,21 +474,24 @@ export function createTravelerRig(
     shadow.visible = true;
 
     if (state.mode === 'bike') {
-      pelvis.position.set(0, 0.96, -0.18);
-      torso.rotation.set(0.4, 0, 0);
-      headGroup.rotation.set(-0.3, bikeSteer * 0.52, 0);
-
-      const aL = pedalAngle;
-      const aR = pedalAngle + Math.PI;
-      legL.hip.rotation.set(-0.78 + Math.sin(aL) * 0.44, 0, -0.09);
-      legL.knee.rotation.set(0.85 - Math.sin(aL - 0.5) * 0.48, 0, 0);
-      legR.hip.rotation.set(-0.78 + Math.sin(aR) * 0.44, 0, 0.09);
-      legR.knee.rotation.set(0.85 - Math.sin(aR - 0.5) * 0.48, 0, 0);
-
-      armL.shoulder.rotation.set(-1.12, -bikeSteer * 0.3, 0.13);
-      armL.elbow.rotation.set(-0.32, 0, 0);
-      armR.shoulder.rotation.set(-1.12, -bikeSteer * 0.3, -0.13);
-      armR.elbow.rotation.set(-0.32, 0, 0);
+      pelvis.position.set(0,0.974,-0.225);
+      torso.rotation.set(0.60+0.065*Math.min(1,speed/8),0,0);
+      inverseTorso.copy(torso.quaternion).invert();
+      headGroup.rotation.set(-0.47,bikeSteer*0.52,0);
+      for(const {hip,knee,bootFoot,side} of legs) {
+        pedalTarget(target,side,pedalAngle).sub(pelvis.position);
+        target.y += 0.067;
+        target.z -= 0.045;
+        reach(hip,knee,target,pole.set(side*0.1,0,1),0.415);
+        bootFoot.quaternion.copy(hip.quaternion).multiply(knee.quaternion).invert();
+        bootFoot.position.set(0,0,0.045).applyQuaternion(bootFoot.quaternion);
+        bootFoot.position.y -= 0.415;
+      }
+      for(const {shoulder,elbow,side} of arms) {
+        target.set(side*0.275,0.122,-0.085).applyAxisAngle(up,bikeSteer)
+          .add(pivot).sub(pelvis.position).applyQuaternion(inverseTorso);
+        reach(shoulder,elbow,target,pole.set(side*0.58,-1,-0.3),0.265);
+      }
 
       const stream = Math.min(1.0, speed / 7.5);
       animateScarf(0.18 + stream * 0.35, 0.1 + stream * 0.18, 3.2 + stream * 7.0, time);

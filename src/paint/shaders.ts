@@ -131,6 +131,7 @@ export function createPaintedTerrainMaterial(
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
+      uSquare: { value: new THREE.Vector2() },
       uLayers: { value: layers },
       uPigment: { value: pigment },
       uBrushTex: { value: brushTex },
@@ -173,6 +174,7 @@ export function createPaintedTerrainMaterial(
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform vec2 uSquare;
       uniform sampler2D uLayers;
       uniform sampler2D uPigment;
       uniform sampler2D uBrushTex;
@@ -254,6 +256,17 @@ export function createPaintedTerrainMaterial(
         float bankMask = smoothstep(0.08, 0.85, vShore + (brush.r - 0.5) * 0.18) * (1.0 - roadF * 0.65);
         vec3 sandCol = mix(vec3(0.26, 0.24, 0.21), vec3(0.46, 0.41, 0.34), brush.r);
         ground = mix(ground, sandCol, bankMask * 0.72);
+
+        // Offset rows of warm stone around the village fountain.
+        vec2 square = p - uSquare;
+        if (length(square) < 13.0) {
+          vec2 paving = square * vec2(1.14,1.82) + 0.06 * stroke.rb;
+          paving.x += 0.5 * mod(floor(paving.y),2.0);
+          vec2 joint = abs(fract(paving)-0.5);
+          float mortar = smoothstep(0.405,0.49,max(joint.x,joint.y));
+          vec3 stone = vec3(0.52,0.39,0.29) * (0.93 - 0.25*mortar + 0.24*wide.r);
+          ground = mix(ground,stone,1.0-smoothstep(10.7,12.8,length(square)+stroke.b));
+        }
 
         // Seasonal snow accumulation on upward faces, thinned along worn roads
         float snowUp = smoothstep(0.46, 0.84, N.y);
@@ -506,7 +519,7 @@ export function createFoliageStrokeMaterial(
       varying float vAlive;
 
       void main() {
-        float dropThreshold = aKind < 0.5 ? uLeafLoss * 0.97 : (aKind > 1.5 ? uLeafLoss * 0.96 : 0.0);
+        float dropThreshold = aKind < 0.5 ? uLeafLoss * 0.91 : (aKind > 1.5 ? uLeafLoss * 0.96 : 0.0);
         vAlive = step(dropThreshold, aSeasonOffset);
         if (vAlive < 0.5) {
           vUv = uv;
@@ -615,9 +628,11 @@ export function createFoliageStrokeMaterial(
 export function createGrassStrokeMaterial(
   atlasTex: THREE.Texture,
   u: PaintUniforms,
+  layers: THREE.Texture,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
+      uLayers: { value: layers },
       uAtlas: { value: atlasTex },
       uTime: u.uTime,
       uWindDir: u.uWindDir,
@@ -684,6 +699,7 @@ export function createGrassStrokeMaterial(
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform sampler2D uLayers;
       uniform sampler2D uAtlas;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
@@ -713,6 +729,10 @@ export function createGrassStrokeMaterial(
 
         // Grounded dark roots transitioning into sunlit wind-swept tips
         vec3 albedo = mix(vColor * 0.48, vColor * (1.2 + vGust * 0.26), smoothstep(0.0, 0.92, vUv.y));
+        vec2 shadeUV = vWorldPos.xz/768.0 + 0.5;
+        float foliageShade = texture2D(uLayers,shadeUV + uSunDir.xz*0.0065).g;
+        albedo *= mix(vec3(1.0),vec3(0.35,0.5,0.72),foliageShade);
+        albedo *= 0.64+0.66*brush.g;
         if (uSnowFactor > 0.1) {
           albedo = mix(albedo, vec3(0.86, 0.91, 0.96), uSnowFactor * smoothstep(0.42, 0.92, vUv.y) * 0.85);
         }
@@ -867,6 +887,12 @@ export function createPaintedWaterMaterial(
       uFogColor: u.uFogColor,
       uFogDensity: u.uFogDensity,
       uDaylight: u.uDaylight,
+      uPond: { value: 0 },
+      uPondScale: {value: new THREE.Vector2(1,1)},
+      uWest: {value: new THREE.Vector2()},
+      uPigment: {value: null},
+      uCanopy: {value: null},
+      uSnowFactor: u.uSnowFactor,
       uBridgeX: { value: 0.0 },
       uBridgeZ: { value: 45.0 },
       uFallX: { value: 180.0 },
@@ -904,6 +930,12 @@ export function createPaintedWaterMaterial(
       uniform float uFogDensity;
       uniform float uDaylight;
       uniform float uBridgeX;
+      uniform float uPond;
+      uniform vec2 uPondScale;
+      uniform vec2 uWest;
+      uniform float uSnowFactor;
+      uniform sampler2D uPigment;
+      uniform sampler2D uCanopy;
       uniform float uBridgeZ;
       uniform float uFallX;
       uniform float uFallZ;
@@ -921,7 +953,7 @@ export function createPaintedWaterMaterial(
         vec3 b3 = texture2D(uBrushTex, uv3).rgb;
         float stroke = b1.r * 0.45 + b2.g * 0.35 + b3.b * 0.2;
 
-        float edgeDist = abs(vUv.y - 0.5) * 2.0;
+        float edgeDist = mix(abs(vUv.y-0.5)*2.0,length((vUv-0.5)*2.0*uPondScale),uPond);
         vec3 deepCol = uWaterDeep * (0.45 + uDaylight * 0.58);
         vec3 shallowCol = uWaterShallow * (0.48 + uDaylight * 0.58);
         vec3 col = mix(deepCol, shallowCol, smoothstep(0.24, 0.94, edgeDist));
@@ -932,6 +964,21 @@ export function createPaintedWaterMaterial(
         float fres = pow(clamp(1.0 - max(0.0, dot(V, N)), 0.0, 1.0), 2.1);
         vec3 reflectSky = mix(uSkyHorizon, uSkyZenith, 0.22 + 0.42 * (1.0 - fres));
         col = mix(col, reflectSky, clamp(fres * 0.72 + stroke * 0.16, 0.0, 0.82));
+
+        // Compress sky streaks across the ripples. Sample the bank canopy in
+        // the reflected direction without rendering the scene a second time.
+        vec2 reflected = vWorldPos.xz - V.xz*mix(4.0,16.0,fres) + (b1.rg-0.5)*4.0;
+        float bank = texture2D(uCanopy,reflected/768.0+0.5).g;
+        vec3 wetPaint = texture2D(uPigment,vWorldPos.xz*vec2(0.047,0.24)
+          - vec2(uTime*0.013,0.0) + 0.03*b2.rb).rgb;
+        col = mix(col,deepCol*0.54,bank*0.75);
+        col *= 0.79 + 0.42*wetPaint.r;
+        col += reflectSky * smoothstep(0.77,0.97,wetPaint.r)*0.55;
+        vec2 crossing = abs(vWorldPos.xz-vec2(uBridgeX,uBridgeZ));
+        vec2 western = abs(vWorldPos.xz-uWest);
+        float shadow = max((1.0-smoothstep(1.5,4.2,crossing.x))*(1.0-smoothstep(7.5,10.0,crossing.y)),
+                          (1.0-smoothstep(1.1,3.1,western.y))*(1.0-smoothstep(5.0,7.5,western.x)));
+        col *= 1.0 - 0.47*shadow;
 
         // Crisp sun/moon-path sparkles broken into painted glints
         vec3 halfVec = normalize(uSunDir) + V;
@@ -946,8 +993,11 @@ export function createPaintedWaterMaterial(
         col += shallowCol * caustics * smoothstep(0.48, 0.92, edgeDist) * 0.34;
 
         float bankFoam = smoothstep(0.72, 0.98, edgeDist) * smoothstep(0.28, 0.68, b1.r + 0.18);
-        float bridgeDist = length(vWorldPos.xz - vec2(uBridgeX, uBridgeZ));
-        float pierFoam = (1.0 - smoothstep(1.8, 8.5, bridgeDist)) * smoothstep(0.32, 0.82, sin(bridgeDist * 3.2 - uTime * 3.0) * 0.5 + 0.5);
+        // Thin downstream eddies at the actual stone piers, broken into dabs.
+        vec2 fromPier = vec2(vWorldPos.x-uBridgeX,abs(vWorldPos.z-uBridgeZ)-7.7);
+        float wake = abs(fromPier.y + 0.2*sin(2.3*fromPier.x+uTime*1.7));
+        float pierFoam = (1.0-smoothstep(0.18,1.24,wake))
+          * (1.0-smoothstep(2.0,10.0,abs(fromPier.x+2.0))) * smoothstep(0.38,0.82,wetPaint.r);
         float fallDist = length(vWorldPos.xz - vec2(uFallX, uFallZ));
         float plungeFoam = (1.0 - smoothstep(3.0, 15.0, fallDist)) * smoothstep(0.22, 0.78, b2.r + sin(fallDist * 2.5 - uTime * 4.5) * 0.32);
         vec3 foamColor = mix(vec3(0.58, 0.72, 0.86), vec3(0.96, 0.98, 1.0), 0.28 + uDaylight * 0.72);
@@ -957,6 +1007,8 @@ export function createPaintedWaterMaterial(
         float fogF = 1.0 - exp(-pow(camDist * uFogDensity, 1.6));
         col = mix(col, uFogColor, clamp(fogF, 0.0, 0.95));
 
+        float frost = uPond*uSnowFactor*smoothstep(0.56,0.93,edgeDist+0.2*(wetPaint.b-0.5));
+        col = mix(col,reflectSky*0.8+vec3(0.08,0.11,0.13),frost);
         float alpha = mix(0.92, 0.68, smoothstep(0.84, 1.0, edgeDist));
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
@@ -1087,7 +1139,7 @@ export function createSkyAuroraMaterial(
 
         // Seamless 360° sky gradient from horizon up to zenith (soft below-horizon mist fade)
         vec3 sky = mix(uSkyHorizon, uSkyZenith, pow(max(h, 0.0001), 0.56));
-        float below = smoothstep(0.0, -0.28, d.y);
+        float below = 1.0-smoothstep(-0.28,0.0,d.y);
         sky = mix(sky, mix(uSkyHorizon, uSkyZenith * 0.45, 0.35), below);
 
         // Seamless dome-planar painted cloud layers (zero atan seam, zero zenith pole pinch!)
@@ -1096,9 +1148,12 @@ export function createSkyAuroraMaterial(
         vec3 cloud1 = texture2D(uBrushTex, cUV1).rgb;
         vec3 cloud2 = texture2D(uBrushTex, cUV2).rgb;
         float cloudNoise = (cloud1.r * 0.58 + cloud1.g * 0.22) * 0.65 + (cloud2.r * 0.62 + cloud2.g * 0.38) * 0.35;
-        float cloudMask = smoothstep(0.42, 0.80, cloudNoise) * smoothstep(0.02, 0.22, h);
+        float banks = 0.085*sin(cUV1.x*14.0+cUV1.y*6.0) + 0.043*sin(cUV2.y*21.0);
+        float cloudMask = smoothstep(0.36,0.59,cloudNoise+banks)*smoothstep(0.015,0.23,h);
+        sky = mix(sky,uSkyZenith,0.25*uDaylight*smoothstep(0.0,0.22,h));
         vec3 cloudColor = mix(uSkyHorizon * 1.15, uSunColor, 0.26 + 0.38 * max(0.0, dot(d, normalize(uSunDir))));
-        sky = mix(sky, cloudColor, cloudMask * (0.28 + uDaylight * 0.38));
+        cloudColor *= 0.78+0.4*cloud2.b+0.12*smoothstep(0.4,0.51,cloudNoise);
+        sky = mix(sky, cloudColor, cloudMask * (0.24 + uDaylight * 0.53));
 
         // Sun glow halo & crisp painted disk
         vec3 sunN = normalize(uSunDir);
@@ -1135,7 +1190,7 @@ export function createSkyAuroraMaterial(
 
         // Smooth curved aurora ribbons arching overhead (zero clipping edges)
         if (uAuroraIntensity > 0.01 && h > 0.04) {
-          float north = smoothstep(0.55, -0.45, d.z);
+          float north = 1.0-smoothstep(-0.45, 0.55, d.z);
           float wave1 = sin(d.x * 4.8 + uTime * 0.18 + sin(d.z * 2.6 - uTime * 0.12) * 1.3);
           float wave2 = sin(d.x * 7.2 - uTime * 0.14 + d.z * 2.0);
           float vFade = smoothstep(0.08, 0.28, h) * (1.0 - smoothstep(0.45, 0.92, h));
@@ -1144,6 +1199,10 @@ export function createSkyAuroraMaterial(
           vec3 aGreen = vec3(0.18, 0.88, 0.62);
           vec3 aViolet = vec3(0.42, 0.34, 0.88);
           vec3 aCol = mix(aGreen, aViolet, smoothstep(0.2, 0.68, h));
+          float lower = 0.16 + 0.065*wave1 + 0.04*wave2;
+          float pleat = 0.68+0.32*sin(d.x*132.0 + h*3.0 + uTime*0.43 + wave2*3.0);
+          float ribbon = smoothstep(lower-0.035,lower,h)*(1.0-smoothstep(lower,lower+0.33,h));
+          sky += vec3(0.04,0.78,0.53) * pleat * ribbon * (0.28+0.52*north) * uAuroraIntensity;
           sky += aCol * curtain * streaks * (0.35 + 0.65 * north) * uAuroraIntensity * 0.78;
         }
 
@@ -1349,7 +1408,7 @@ export function createAlpineMountainMaterial(
 
         // Soft aerial perspective haze melting distant peaks naturally into sky & aurora
         float dist = length(cameraPosition - vWorldPos);
-        float haze = clamp(smoothstep(260.0, 920.0, dist) * mix(0.62, 0.46, smoothstep(35.0, 210.0, h)), 0.0, 0.72);
+        float haze = clamp(smoothstep(200.0, 800.0, dist) * mix(0.62, 0.46, smoothstep(35.0, 210.0, h)), 0.0, 0.72);
         vec3 hazeTint = mix(uFogColor, mix(uSkyHorizon, vec3(0.34, 0.54, 0.80), 0.36), uDaylight * 0.65);
         col = mix(col, hazeTint, haze);
 
@@ -1409,7 +1468,7 @@ export function createPineBoughMaterial(
         vec4 wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);
         vWorldPos = wp.xyz;
         vec3 rawN = mat3(modelMatrix) * mat3(instanceMatrix) * normal;
-        vNormal = normalize(mix(rawN, vec3(0.0, 1.0, 0.0), 0.38));
+        vNormal = normalize(vec3(rawN.x,abs(rawN.y)+0.7,rawN.z));
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,

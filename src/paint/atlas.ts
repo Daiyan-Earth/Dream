@@ -106,19 +106,19 @@ function drawLeafDab(
   const cx = x + w * 0.5;
   const cy = y + h * 0.5;
   // Lush fuller Ghibli-style overlapping scalloped leaf cloud silhouette
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 126; i++) {
     const a2 = rng.range(0, Math.PI * 2);
-    const rad = Math.sqrt(rng.next()) * w * 0.28;
+    const rad = Math.sqrt(rng.next()) * w * 0.39;
     const ox = cx + Math.cos(a2) * rad;
     const oy = cy + Math.sin(a2) * rad * 0.84;
     const ang = a2 * 0.35 + rng.range(-0.6, 0.6);
-    const rx = w * rng.range(0.11, 0.21);
-    const ry = h * rng.range(0.085, 0.16);
+    const rx = w * rng.range(0.045, 0.127);
+    const ry = h * rng.range(0.024, 0.080);
     ctx.save();
     ctx.translate(ox, oy);
     ctx.rotate(ang);
     const cov = Math.round(rng.range(210, 255));
-    const strk = Math.round(rng.range(110, 245));
+    const strk = Math.round(rng.range(24, 255));
     const rel = Math.round(100 + (1 - (oy - y) / h) * 140 + rng.range(-20, 20));
     ctx.fillStyle = `rgb(${cov}, ${strk}, ${Math.min(255, Math.max(0, rel))})`;
     ctx.beginPath();
@@ -127,16 +127,10 @@ function drawLeafDab(
     ctx.quadraticCurveTo(0, ry * 1.45, -rx, 0);
     ctx.closePath();
     ctx.fill();
+    ctx.fillStyle = 'rgb(240,222,244)';
+    ctx.fillRect(-rx*0.58,-ry*0.38,rx*1.14,1.6);
     ctx.restore();
   }
-  // Sunlit crown impasto highlight arcs
-  ctx.strokeStyle = 'rgb(255, 248, 255)';
-  ctx.lineWidth = 5.5;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(cx - w * 0.2, cy - h * 0.16);
-  ctx.quadraticCurveTo(cx, cy - h * 0.24, cx + w * 0.22, cy - h * 0.12);
-  ctx.stroke();
 }
 
 function drawGrassCluster(

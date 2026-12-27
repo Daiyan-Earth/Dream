@@ -281,6 +281,7 @@ export class PaintedValleyEngine {
     if (options?.sharePreview) {
       this.isPreview = true;
       this.env.season = options.sharePreview.season;
+      this.env.weather = defaultWeatherForSeason(this.env.season);
       this.env.hour = options.sharePreview.hour;
     }
     this.loadWorld(initialSeed, true);
@@ -614,6 +615,8 @@ export class PaintedValleyEngine {
       return;
     }
     if (this.paused) return;
+    if (this.activePreset && ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowRight','ArrowDown'].includes(code)) this.recenterCamera();
+    if (this.activePreset && ['KeyB','KeyE','KeyF'].includes(code)) return;
 
     if (!e.repeat && !this.keys.has(code)) {
       if (code === 'KeyE') this.triggerSitOrStand();
@@ -753,6 +756,7 @@ export class PaintedValleyEngine {
 
   applyCameraPreset(id: CameraPreset['id'] | null) {
     this.activePreset = id;
+    this.clearInputs();
     if (!id) {
       this.recenterCamera();
       return;
@@ -765,9 +769,7 @@ export class PaintedValleyEngine {
     if (typeof preset.hour === 'number') {
       this.env.hour = preset.hour;
     }
-    if (typeof preset.aurora === 'boolean') {
-      this.env.auroraPreview = preset.aurora;
-    }
+    this.env.auroraPreview = preset.aurora ?? false;
     this.camCurPos.set(preset.position.x, preset.position.y, preset.position.z);
     this.camCurTarget.set(preset.target.x, preset.target.y, preset.target.z);
     this.camCurLook.copy(this.camCurTarget);
@@ -1080,6 +1082,7 @@ export class PaintedValleyEngine {
   }
 
   private stepSimulation(dt: number, input: InputState) {
+    if (this.paused) return;
     // 1. Advance environment clock & season colors
     const { seasonChanged } = advanceClock(this.env, dt);
     if (seasonChanged) {
@@ -1088,7 +1091,8 @@ export class PaintedValleyEngine {
     }
 
     // 3. Movement by active travel mode
-    if (this.entered && !this.paused) {
+    if (this.activePreset && (Math.abs(input.forward)+Math.abs(input.right)>0.1)) this.recenterCamera();
+    if (this.entered && !this.activePreset) {
       if (this.traveler.mode === 'sitting') {
         // Movement input cleanly stands up!
         if (Math.abs(input.forward) > 0.35 || Math.abs(input.right) > 0.35) {
@@ -1136,9 +1140,9 @@ export class PaintedValleyEngine {
       this.env.hour,
       this.env.season,
       this.env.weather,
-      this.traveler.x,
-      this.traveler.y,
-      this.traveler.z,
+      this.activePreset ? this.camera.position.x : this.traveler.x,
+      this.activePreset ? this.camera.position.y : this.traveler.y,
+      this.activePreset ? this.camera.position.z : this.traveler.z,
     );
 
     if (this.worldVisuals) {
@@ -1305,8 +1309,8 @@ export class PaintedValleyEngine {
     // Keep wheels cleanly above terrain mesh chords across convex slopes & bridge approaches
     b.y = Math.max(hCenter, (hF2 + hR2) * 0.5) + 0.025;
 
-    b.wheelAngle += (b.speed * dt) / BIKE_WHEEL_RADIUS;
-    if (b.pedaling) b.pedalAngle += dt * (2.6 + b.speed * 0.72);
+    b.wheelAngle += (Math.sign(b.speed) * moved) / BIKE_WHEEL_RADIUS;
+    if (b.pedaling) b.pedalAngle += moved / (BIKE_WHEEL_RADIUS * 2.65);
     if (b.bellTimer > 0) b.bellTimer -= dt;
 
     // Lock traveler to bike saddle
@@ -1484,6 +1488,7 @@ export class PaintedValleyEngine {
       this.lighting.lanternLevel,
       this.bike.steerAngle,
       this.bike.leanAngle,
+      this.bike.pitch,
     );
     this.bikeRig.updateVisual(this.bike, this.lighting.lanternLevel);
     this.updateCamera(rawDt);
@@ -1565,12 +1570,12 @@ export class PaintedValleyEngine {
       mode: this.traveler.mode,
       speed: this.traveler.speed,
       headingDeg,
-      landmarkName: this.landmarkBannerTimer > 0 && lm ? lm.name : null,
-      landmarkSubtitle: this.landmarkBannerTimer > 0 && lm ? lm.subtitle : null,
-      contextPrompt,
-      canSit: this.traveler.mode === 'sitting' || nearSeat !== null,
-      canMount: this.traveler.mode === 'bike' || nearBike,
-      canRingBell: this.traveler.mode === 'bike',
+      landmarkName: !this.activePreset && this.landmarkBannerTimer > 0 && lm ? lm.name : null,
+      landmarkSubtitle: !this.activePreset && this.landmarkBannerTimer > 0 && lm ? lm.subtitle : null,
+      contextPrompt: this.activePreset ? null : contextPrompt,
+      canSit: !this.activePreset && (this.traveler.mode === 'sitting' || nearSeat !== null),
+      canMount: !this.activePreset && (this.traveler.mode === 'bike' || nearBike),
+      canRingBell: !this.activePreset && this.traveler.mode === 'bike',
       storageWarning: this.storageWarning,
       activePreset: this.activePreset,
       fps: this.currentFps,
@@ -1580,7 +1585,7 @@ export class PaintedValleyEngine {
   }
 
   async saveNow(): Promise<boolean> {
-    if (this.isPreview) return false;
+    if (this.isPreview || this.activePreset) return false;
     const save: SaveGame = {
       schemaVersion: SAVE_SCHEMA_VERSION,
       generatorVersion: GENERATOR_VERSION,

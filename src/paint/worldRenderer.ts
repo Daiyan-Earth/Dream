@@ -1,3 +1,4 @@
+import { villageKit } from '../assets/village';
 import { woodlandSkeleton } from '../assets/woodland';
 import { buildMeadow } from '../assets/meadow';
 import { groundLayers, impasto } from '../assets/ground';
@@ -283,7 +284,7 @@ function buildAlpineRidgeGeo(
     const gullies = fold(nx*12-spine*5+ph2+ridge*1.5);
     const crags = fold(nx*24+spine*8+ph1);
     const h = height * Math.max(0,flank) *
-      (0.40 + 0.22*ridge + 0.18*gullies + 0.08*crags + 0.25*Math.exp(-spine*spine*9));
+      (0.41 + 0.18*ridge + 0.075*gullies + 0.033*crags + 0.18*Math.exp(-spine*spine*9));
     pos.setY(i, h);
   }
   geo.computeVertexNormals();
@@ -566,6 +567,7 @@ export function buildWorldVisuals(
   const pigment = track(impasto(world.seed));
   const layers = track(groundLayers(world));
   const terrainMat = track(createPaintedTerrainMaterial(textures.brushGrain, uniforms, layers, pigment));
+  terrainMat.uniforms.uSquare.value.set(world.landmarks.mill_green.x,world.landmarks.mill_green.z);
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   group.add(terrainMesh);
 
@@ -580,13 +582,23 @@ export function buildWorldVisuals(
   waterMat.uniforms.uFallX.value = world.waterfall.x;
   waterMat.uniforms.uFallZ.value = world.waterfall.z;
 
+  const pondMat = track(createPaintedWaterMaterial(textures.brushGrain, uniforms));
+  pondMat.uniforms.uPond.value = 1;
+  pondMat.uniforms.uPondScale.value.set(1+3/world.pond.radiusX,1+3/world.pond.radiusZ);
+  for (const mat of [waterMat,pondMat]) {
+    mat.uniforms.uPigment.value = pigment;
+    mat.uniforms.uCanopy.value = layers;
+    const west = world.bridges[1];
+    mat.uniforms.uWest.value.set(west.x,west.z);
+  }
+
   group.add(trackAndReturn(buildWaterRibbon(world.river, waterMat, 1.8), track));
   group.add(trackAndReturn(buildWaterRibbon(world.outlet, waterMat, 1.4), track));
 
   const pondGeo = track(new THREE.CircleGeometry(1, 44));
   pondGeo.rotateX(-Math.PI / 2);
   pondGeo.scale(world.pond.radiusX + 3.0, 1, world.pond.radiusZ + 3.0);
-  const pondMesh = new THREE.Mesh(pondGeo, waterMat);
+  const pondMesh = new THREE.Mesh(pondGeo, pondMat);
   pondMesh.position.set(world.pond.x, world.pond.waterY, world.pond.z);
   group.add(pondMesh);
 
@@ -747,8 +759,8 @@ export function buildWorldVisuals(
     const deckMat = isStone ? stoneMat : woodMat;
     const railMat = isStone ? darkStoneMat : darkWoodMat;
     const totalHalf = b.length * 0.5 + b.approachLength;
-    const segLen = 2.0;
-    const steps = Math.ceil((totalHalf * 2) / segLen);
+    const steps = Math.ceil(totalHalf * 2 / 1.6);
+    const segLen = totalHalf * 2 / steps;
 
     // Arched deck planks / cobbles matching exact physics deckHeightAt!
     const plankGeo = track(new THREE.BoxGeometry(b.halfWidth * 2 + 0.5, 0.48, segLen + 0.15));
@@ -777,6 +789,11 @@ export function buildWorldVisuals(
             wall.position.set(side * (b.halfWidth + 0.12), h + 0.42, localZ);
             wall.rotation.x = pitch;
             bg.add(wall);
+            const coping = new THREE.Mesh(plankGeo,stoneMat);
+            coping.scale.set(0.13,0.31,0.9);
+            coping.position.set(wall.position.x,h+0.91,localZ);
+            coping.rotation.x=pitch;
+            bg.add(coping);
           } else if (i % 2 === 0) {
             const post = new THREE.Mesh(postGeo, railMat);
             post.position.set(side * (b.halfWidth + 0.08), h + 0.52, localZ);
@@ -795,19 +812,34 @@ export function buildWorldVisuals(
         bg.add(pier);
       }
 
-      // Stone arch fascia rib tucked cleanly UNDER the deck (zero floating hoop above parapet!)
-      const archCurveL = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, b.riverY - 0.5, -b.length * 0.44),
-        new THREE.Vector3(0, b.deckY - 1.35, -b.length * 0.22),
-        new THREE.Vector3(0, b.deckY - 0.62, 0),
-        new THREE.Vector3(0, b.deckY - 1.35, b.length * 0.22),
-        new THREE.Vector3(0, b.riverY - 0.5, b.length * 0.44),
-      ]);
-      const archRibGeo = track(new THREE.TubeGeometry(archCurveL, 18, 0.48, 6, false));
-      for (const side of [-1, 1]) {
-        const rib = new THREE.Mesh(archRibGeo, darkStoneMat);
-        rib.position.x = side * (b.halfWidth + 0.08);
-        bg.add(rib);
+      // Segmental masonry arch. Fill from the intrados to the deck rather
+      // than drawing a freestanding tube below it. Alternate projecting stones.
+      const span = b.length*0.44;
+      const underside = (z:number) => b.deckY-1.04-3.06*(z/span)**2;
+      const wedge = (z0:number,z1:number,y0:number,y1:number,top0:number,top1:number,
+                     width:number,x:number,mat:THREE.Material) => {
+        const shape = new THREE.Shape();
+        shape.moveTo(z0,y0);
+        shape.lineTo(z1,y1);
+        shape.lineTo(z1,top1);
+        shape.lineTo(z0,top0);
+        shape.closePath();
+        const geo = track(new THREE.ExtrudeGeometry(shape,{depth:width,bevelEnabled:false}));
+        geo.translate(0,0,-width/2);
+        geo.rotateY(-Math.PI/2);
+        const stone = new THREE.Mesh(geo,mat);
+        stone.position.x=x;
+        bg.add(stone);
+      };
+      for (let i=-10; i<=10; i++) {
+        const a=span*(i-0.5)/10.5, c=span*(i+0.5)/10.5;
+        const y0=underside(a), y1=underside(c);
+        wedge(a,c,y0,y1,b.deckY-0.04,b.deckY-0.04,b.halfWidth*2+0.32,0,darkStoneMat);
+        for(const side of [-1,1]){
+          const cap = i===0 ? 0.89 : 0.61;
+          wedge(a+0.018,c-0.018,y0-0.04,y1-0.04,y0+cap,y1+cap,0.36,side*(b.halfWidth+0.18),
+            i%3===0 ? cairnMat : stoneMat);
+        }
       }
 
       // Bridge end stone bollards with small warm lanterns!
@@ -825,6 +857,9 @@ export function buildWorldVisuals(
           const lantern = new THREE.Mesh(bulbGeo, lanternGlassMat);
           lantern.position.set(bx, by + 1.62, ez);
           bg.add(lantern);
+          const hood = new THREE.Mesh(track(new THREE.ConeGeometry(0.36,0.34,4)),ironMat);
+          hood.position.set(bx,by+1.97,ez);
+          bg.add(hood);
         }
       }
     } else {
@@ -891,12 +926,19 @@ export function buildWorldVisuals(
   world.bridges.forEach(buildBridge);
 
   // 6. BUILDINGS (Windmill, Bakery, Cottages, Shops, Fountain, Farmsteads, Lookout Cabin, Jetty)
+  const detailBuilding = villageKit(track);
+  const trim = {
+    timber:darkWoodMat, wood:woodMat, glass:windowGlowMat, iron:ironMat,
+    plaster:getSolidMat('limewash',0xffe2b4), gold:pennantMat,
+    red:getSolidMat('apple',0xb4442c), green:getSolidMat('sage',0x3f6846),
+  };
   const buildBuilding = (b: Building) => {
     const bg = new THREE.Group();
     bg.position.set(b.x, b.y, b.z);
     bg.rotation.y = b.yaw;
 
     if (b.kind === 'windmill') {
+      detailBuilding(bg,b,{...trim,trim:blueGateMat});
       // Hero octagonal stone-and-plaster windmill tower rising cleanly above the ridge!
       const plinthGeo = track(new THREE.CylinderGeometry(4.0, 4.7, 3.6, 8));
       const plinth = new THREE.Mesh(plinthGeo, stoneMat);
@@ -1016,6 +1058,7 @@ export function buildWorldVisuals(
     const roofMat = getSolidMat(`roof_${b.roofColor}`, b.roofColor, 0.45);
     const shutterMat = getSolidMat(`shutter_${b.shutterColor}`, b.shutterColor, 0.65);
 
+    detailBuilding(bg,b,{...trim,trim:shutterMat});
     // Deep stone plinth so buildings sit firmly into hillside slopes
     const plinth = new THREE.Mesh(track(new THREE.BoxGeometry(b.width + 0.32, 2.0, b.depth + 0.32)), stoneMat);
     plinth.position.y = -0.35;
@@ -1079,7 +1122,7 @@ export function buildWorldVisuals(
     const mulHGeo = track(new THREE.BoxGeometry(0.96, 0.06, 0.2));
     const boxGeo = track(new THREE.BoxGeometry(1.06, 0.24, 0.34));
     const leafBoxMat = getSolidMat('box_leaf', 0x4b7740, 0.9, { snowCap: true });
-    const bloomBoxMat = getSolidMat('box_bloom', b.variant % 2 === 0 ? 0xd96846 : 0xe9b64c, 1.2, { snowCap: false });
+    const bloomBoxMat = getSolidMat('box_bloom_'+(b.variant%2), b.variant % 2 === 0 ? 0xd96846 : 0xe9b64c, 1.2, { snowCap: false });
     const bloomDotGeo = track(new THREE.SphereGeometry(0.11, 6, 5));
 
     for (const sx of [-b.width * 0.28, b.width * 0.28]) {
@@ -1139,7 +1182,7 @@ export function buildWorldVisuals(
     if (b.hasStall) {
       const awnColor = b.kind === 'bakery' ? 0xb55336 : b.variant % 2 === 0 ? 0xd99b3c : 0x3b6e78;
       const awnMat = getSolidMat(`awn_${awnColor}`, awnColor, 0.7, { doubleSide: true });
-      const awning = new THREE.Mesh(track(new THREE.BoxGeometry(b.width * 0.72, 0.12, 2.2)), awnMat);
+      const awning = new THREE.Mesh(track(new THREE.BoxGeometry(b.width * 0.96, 0.12, 2.2)), awnMat);
       awning.position.set(0, 2.95, b.depth * 0.5 + 1.15);
       awning.rotation.x = 0.26;
       bg.add(awning);
@@ -1520,17 +1563,17 @@ export function buildWorldVisuals(
       const whorls = 11;
       for (let w = 0; w < whorls; w++) {
         const u = w / (whorls - 1); // 0 bottom -> 1 crown apex
-        const y = t.y + t.height * (0.17 + u * 0.77);
+        const y = t.y + t.height * (0.23 + u * 0.70);
         const branchCount = w === whorls - 1 ? 4 : w > whorls - 3 ? 5 : 6;
-        const whorlScale = (2.15 - u * 1.48) * Math.max(0.8, t.scale);
+        const whorlScale = (1.43 - u * 0.96) * Math.max(0.8, t.scale);
         const droop = 0.08 + (1 - u) * 0.30;
         const baseYaw = w * 0.92 + t.yaw;
         for (let b = 0; b < branchCount; b++) {
           const ang = baseYaw + (b / branchCount) * Math.PI * 2 + fRng.range(-0.14, 0.14);
           pushPineBough(
-            t.x + Math.cos(ang) * 0.14 * t.scale,
+            t.x + t.leanX * (y-t.y),
             y + fRng.range(-0.2, 0.2),
-            t.z + Math.sin(ang) * 0.14 * t.scale,
+            t.z + t.leanZ * (y-t.y),
             ang,
             droop,
             whorlScale * fRng.range(0.92, 1.15),
@@ -1586,19 +1629,20 @@ export function buildWorldVisuals(
   const ringPineTrunkData: number[] = [];
   for (let i = 0; i < treeRingCount; i++) {
     const ang = (i / treeRingCount) * Math.PI * 2 + fRng.range(-0.04, 0.04);
-    const rad = fRng.range(195, 295);
+    const rad = fRng.range(324, 361);
     const tx = Math.cos(ang) * rad;
     const tz = Math.sin(ang) * rad;
-    if (world.riverInfoAt(tx, tz).distToEdge < 14) continue;
+    // Distant proxies belong beyond the navigable trails.
+    if (world.riverInfoAt(tx, tz).distToEdge < 14 || world.roadInfoAt(tx,tz).factor > 0) continue;
     const ty = world.terrainHeightAt(tx, tz);
     const th = fRng.range(13, 24);
     dummy.position.set(tx, ty - 0.5, tz);
     dummy.rotation.set(0, fRng.range(0, 6.28), 0);
-    dummy.scale.set(0.75, th * 0.72, 0.75);
+    dummy.scale.set(0.75, th * 0.96, 0.75);
     dummy.updateMatrix();
     pushMatrix(ringPineTrunkData, dummy.matrix);
 
-    const whorls = 4;
+    const whorls = 7;
     for (let w = 0; w < whorls; w++) {
       const u = w / (whorls - 1);
       const y = ty + th * (0.24 + u * 0.68);
@@ -1649,6 +1693,8 @@ export function buildWorldVisuals(
   group.add(foliageIm);
 
   // 13. LUSH 3D CROSSED GRASS TUFTS, REEDS, CROPS & MEADOW WILDFLOWERS
+  const square = world.landmarks.mill_green;
+  const inSquare = (x:number,z:number) => Math.hypot(x-square.x,z-square.z)<12;
   const gRng = createStream(1, world.seed, 'grass_strokes');
   const targetGrass = 44000;
   interface GrassRec {
@@ -1671,7 +1717,7 @@ export function buildWorldVisuals(
       const r = Math.sqrt(gRng.next()) * rad;
       const x = cx + Math.cos(a) * r;
       const z = cz + Math.sin(a) * r;
-      if (world.roadInfoAt(x, z).factor > 0.25) continue;
+      if (inSquare(x,z) || world.roadInfoAt(x, z).factor > 0.25) continue;
       if (!isReed && world.riverInfoAt(x, z).distToEdge < 0.8) continue;
       const y = world.terrainHeightAt(x, z);
       const s = isReed ? gRng.range(1.15, 1.95) : gRng.range(0.6, 1.48);
@@ -1780,7 +1826,7 @@ export function buildWorldVisuals(
     scatterAttempts++;
     const x = gRng.range(-235, 245);
     const z = gRng.range(-235, 215);
-    if (world.roadInfoAt(x, z).factor > 0.25) continue;
+    if (inSquare(x,z) || world.roadInfoAt(x, z).factor > 0.25) continue;
     if (world.riverInfoAt(x, z).distToEdge < 0.85) continue;
     const s = gRng.range(0.85, 1.72);
     const sy = s * gRng.range(0.58, 1.02);
@@ -1803,7 +1849,7 @@ export function buildWorldVisuals(
     }
   }
 
-  const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms));
+  const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms, layers));
   const meadow = track(buildMeadow(group, grassGeo, grassMat, grassMatrixData));
 
   let flowerIm: THREE.InstancedMesh | null = null;
@@ -1840,7 +1886,7 @@ export function buildWorldVisuals(
       for (let s = 0; s < stalks; s++) {
         const lx = dx + lupineRng.range(-1.4, 1.4);
         const lz = dz + lupineRng.range(-1.4, 1.4);
-        if (world.roadInfoAt(lx, lz).factor > 0.25 || world.riverInfoAt(lx, lz).distToEdge < 0.6) continue;
+        if (inSquare(lx,lz) || world.roadInfoAt(lx, lz).factor > 0.25 || world.riverInfoAt(lx, lz).distToEdge < 0.6) continue;
         const ly = world.terrainHeightAt(lx, lz);
         const sc = lupineRng.range(0.75, 1.45);
         dummy.position.set(lx, ly - 0.08, lz);
