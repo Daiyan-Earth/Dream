@@ -1,3 +1,6 @@
+import { woodlandSkeleton } from '../assets/woodland';
+import { buildMeadow } from '../assets/meadow';
+import { groundLayers, impasto } from '../assets/ground';
 import * as THREE from 'three';
 import {
   BridgeSpec,
@@ -53,6 +56,7 @@ export interface WorldVisuals {
   skyMesh: THREE.Mesh;
   animated: AnimatedWorldRefs;
   updateSeasonColors: (season: Season) => void;
+  updateView: (eye: THREE.Vector3) => void;
   updateQuality: (quality: QualityPreset) => void;
   dispose: () => void;
 }
@@ -241,7 +245,7 @@ function buildFacetedBoulderGeo(seed: number): THREE.BufferGeometry {
     }
     pos.setXYZ(i, v.x, v.y, v.z);
   }
-  const nonIdx = base.toNonIndexed();
+  const nonIdx = base.index ? base.toNonIndexed() : base.clone();
   base.dispose();
   nonIdx.computeVertexNormals();
   nonIdx.computeBoundingSphere();
@@ -258,8 +262,8 @@ function buildAlpineRidgeGeo(
   radiusZ: number,
   height: number,
 ): THREE.BufferGeometry {
-  const segsX = 28;
-  const segsZ = 20;
+  const segsX = 48;
+  const segsZ = 32;
   const geo = new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2, segsX, segsZ);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
@@ -271,19 +275,15 @@ function buildAlpineRidgeGeo(
     const z = pos.getZ(i);
     const nx = x / radiusX;
     const nz = z / radiusZ;
-    const r = Math.hypot(nx, nz);
-    // Smooth wide concave mountain skirt that sinks flush to y = 0 at perimeter
-    const falloff = Math.pow(Math.max(0, 1 - Math.min(1, r)), 1.55);
-
-    // Deterministic ridged alpine crest waves (identical at shared vertices -> zero tears!)
-    const ridgeA = 1 - Math.abs(Math.sin(nx * 2.1 + nz * 1.4 + ph1));
-    const ridgeB = 1 - Math.abs(Math.cos(nx * 3.7 - nz * 2.8 + ph2));
-    const ridgeC = 1 - Math.abs(Math.sin(nx * 6.3 + nz * 5.1 + ph1 * 1.7));
-    const crags = 0.52 + ridgeA * 0.34 + ridgeB * 0.22 + ridgeC * 0.10;
-
-    // Slight elongated saddle ridge shape
-    const spine = Math.exp(-Math.pow(nz * 1.25, 2));
-    const h = height * falloff * (0.68 + 0.32 * spine) * crags;
+    // Broad shoulders and an asymmetric ridge instead of one radial summit.
+    const flank = (1-Math.pow(Math.abs(nx),2.4))*(1-nz*nz);
+    const spine = nz + 0.18*Math.sin(nx*5+ph1) + nx*0.16;
+    const fold = (v:number) => 1 - Math.abs(Math.sin(v));
+    const ridge = fold(nx*4.2+spine*2.7+ph1);
+    const gullies = fold(nx*12-spine*5+ph2+ridge*1.5);
+    const crags = fold(nx*24+spine*8+ph1);
+    const h = height * Math.max(0,flank) *
+      (0.40 + 0.22*ridge + 0.18*gullies + 0.08*crags + 0.25*Math.exp(-spine*spine*9));
     pos.setY(i, h);
   }
   geo.computeVertexNormals();
@@ -563,7 +563,9 @@ export function buildWorldVisuals(
   terrainGeo.setAttribute('aShoreMask', new THREE.BufferAttribute(shoreMasks, 1));
   terrainGeo.computeVertexNormals();
 
-  const terrainMat = track(createPaintedTerrainMaterial(textures.brushGrain, uniforms));
+  const pigment = track(impasto(world.seed));
+  const layers = track(groundLayers(world));
+  const terrainMat = track(createPaintedTerrainMaterial(textures.brushGrain, uniforms, layers, pigment));
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   group.add(terrainMesh);
 
@@ -731,7 +733,7 @@ export function buildWorldVisuals(
     const peak = new THREE.Mesh(geo, mountainMat);
     peak.position.set(def.x + mRng.range(-12, 12), -24, def.z + mRng.range(-10, 10));
     peak.rotation.y = def.yaw;
-    group.add(peak);
+    staticGroup.add(peak);
   });
 
   // 5. BRIDGES (Stonebow Bridge & West Footbridge)
@@ -1413,74 +1415,9 @@ export function buildWorldVisuals(
   const darkTrees = otherTrees.filter((t) => t.kind !== 'birch');
   const birchTrees = otherTrees.filter((t) => t.kind === 'birch');
 
-  const buildBranchingTrunkGeo = () => {
-    const parts: THREE.BufferGeometry[] = [];
-    // Flared buttress root + slightly curved tapered main trunk
-    const profile = [
-      new THREE.Vector2(1.42, 0.0),
-      new THREE.Vector2(1.06, 0.08),
-      new THREE.Vector2(0.84, 0.24),
-      new THREE.Vector2(0.72, 0.56),
-      new THREE.Vector2(0.52, 0.85),
-      new THREE.Vector2(0.28, 1.0),
-    ];
-    const main = new THREE.LatheGeometry(profile, 9);
-    parts.push(main.toNonIndexed());
-    main.dispose();
-
-    // 3 natural forked branches reaching up into the foliage crown
-    for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2 + 0.45;
-      const b = new THREE.CylinderGeometry(0.14, 0.34, 0.65, 6);
-      b.translate(0, 0.325, 0);
-      b.rotateZ(0.48 + (i % 2) * 0.14);
-      b.rotateY(a);
-      b.translate(Math.cos(a) * 0.12, 0.62 + (i % 2) * 0.08, Math.sin(a) * 0.12);
-      parts.push(b.toNonIndexed());
-      b.dispose();
-    }
-
-    const total = parts.reduce((sum, g) => sum + g.attributes.position.count, 0);
-    const pos = new Float32Array(total * 3);
-    const nrm = new Float32Array(total * 3);
-    const uv = new Float32Array(total * 2);
-    let po = 0;
-    let uo = 0;
-    for (const g of parts) {
-      pos.set(g.attributes.position.array as Float32Array, po);
-      nrm.set(g.attributes.normal.array as Float32Array, po);
-      uv.set(g.attributes.uv.array as Float32Array, uo);
-      po += g.attributes.position.array.length;
-      uo += g.attributes.uv.array.length;
-      g.dispose();
-    }
-    const merged = new THREE.BufferGeometry();
-    merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    merged.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-    merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    merged.computeBoundingSphere();
-    return merged;
-  };
-  const trunkGeo = track(buildBranchingTrunkGeo());
-
   const dummy = new THREE.Object3D();
-  const buildTrunkInstances = (list: typeof otherTrees, mat: THREE.Material) => {
-    if (list.length === 0) return;
-    const im = track(new THREE.InstancedMesh(trunkGeo, mat, list.length));
-    list.forEach((t, idx) => {
-      dummy.position.set(t.x, t.y - 0.35, t.z);
-      dummy.rotation.set(t.leanZ, t.yaw, -t.leanX);
-      const h = t.kind === 'spruce' ? t.height * 0.72 : t.height * 0.64;
-      dummy.scale.set(t.trunkRadius, h, t.trunkRadius);
-      dummy.updateMatrix();
-      im.setMatrixAt(idx, dummy.matrix);
-    });
-    im.instanceMatrix.needsUpdate = true;
-    im.computeBoundingSphere();
-    group.add(im);
-  };
-  buildTrunkInstances(darkTrees, barkMat);
-  buildTrunkInstances(birchTrees, birchBarkMat);
+  group.add(woodlandSkeleton(darkTrees, barkMat, track));
+  group.add(woodlandSkeleton(birchTrees, birchBarkMat, track));
 
   // Soft contact shadow discs under trees
   const shadowMat = track(
@@ -1543,7 +1480,9 @@ export function buildWorldVisuals(
     dummy.scale.set(sx, sy, 1);
     dummy.updateMatrix();
     pushMatrix(foliageMatrixData, dummy.matrix);
-    foliageRecords.push({ kind, colorSlot, treeColorOffset, seasonOffset });
+    // Individual dabs turn and drop on different days on the same tree.
+    const drop = (0.95 * fRng.next() + 0.05 * seasonOffset);
+    foliageRecords.push({ kind, colorSlot, treeColorOffset, seasonOffset:drop });
   };
 
   heroLeafData.forEach((d) => {
@@ -1578,7 +1517,7 @@ export function buildWorldVisuals(
   otherTrees.forEach((t) => {
     if (t.kind === 'spruce') {
       // Lush dense towering conifer whorls with full drooping evergreen needle boughs!
-      const whorls = quality === 'low' ? 9 : quality === 'high' ? 12 : 10;
+      const whorls = 11;
       for (let w = 0; w < whorls; w++) {
         const u = w / (whorls - 1); // 0 bottom -> 1 crown apex
         const y = t.y + t.height * (0.17 + u * 0.77);
@@ -1601,7 +1540,7 @@ export function buildWorldVisuals(
         }
       }
     } else if (t.kind === 'orchard') {
-      const dabs = quality === 'low' ? 14 : 20;
+      const dabs = 22;
       for (let i = 0; i < dabs; i++) {
         const th = fRng.range(0, Math.PI * 2);
         const ph = fRng.range(-0.35, 0.85);
@@ -1621,7 +1560,7 @@ export function buildWorldVisuals(
       }
     } else {
       // Full layered Ghibli-style volumetric canopy with deep shaded core & sunlit upper rim!
-      const dabs = quality === 'low' ? 20 : quality === 'high' ? 34 : 28;
+      const dabs = 64;
       for (let i = 0; i < dabs; i++) {
         const th = fRng.range(0, Math.PI * 2);
         const ph = fRng.range(-0.48, 0.92);
@@ -1631,8 +1570,8 @@ export function buildWorldVisuals(
           t.x + Math.cos(th) * Math.cos(ph) * r + t.leanX * t.height * 0.42,
           t.y + t.height * 0.66 + Math.sin(ph) * t.crownRadius * 0.68,
           t.z + Math.sin(th) * Math.cos(ph) * r + t.leanZ * t.height * 0.42,
-          fRng.range(2.8, 4.4) * t.scale,
-          fRng.range(2.2, 3.4) * t.scale,
+          fRng.range(1.2, 3.5) * t.scale,
+          fRng.range(0.82, 2.6) * t.scale,
           0,
           slot,
           t.colorOffset,
@@ -1643,7 +1582,7 @@ export function buildWorldVisuals(
   });
 
   // Distant alpine foothill pine treeline marching up the lower mountain skirts!
-  const treeRingCount = quality === 'low' ? 90 : quality === 'high' ? 160 : 125;
+  const treeRingCount = 125;
   const ringPineTrunkData: number[] = [];
   for (let i = 0; i < treeRingCount; i++) {
     const ang = (i / treeRingCount) * Math.PI * 2 + fRng.range(-0.04, 0.04);
@@ -1671,6 +1610,7 @@ export function buildWorldVisuals(
   }
   const ringPineTrunkCount = ringPineTrunkData.length / 16;
   if (ringPineTrunkCount > 0) {
+    const trunkGeo = track(new THREE.CylinderGeometry(0.18, 0.85, 1, 6).translate(0,0.5,0));
     const ringTrunkIm = track(new THREE.InstancedMesh(trunkGeo, barkMat, ringPineTrunkCount));
     writeMatrices(ringTrunkIm, ringPineTrunkData);
     ringTrunkIm.computeBoundingSphere();
@@ -1710,7 +1650,7 @@ export function buildWorldVisuals(
 
   // 13. LUSH 3D CROSSED GRASS TUFTS, REEDS, CROPS & MEADOW WILDFLOWERS
   const gRng = createStream(1, world.seed, 'grass_strokes');
-  const targetGrass = quality === 'low' ? 18500 : quality === 'high' ? 44000 : 32000;
+  const targetGrass = 44000;
   interface GrassRec {
     isCrop: boolean;
     cropSlot: 0 | 1 | 2;
@@ -1734,8 +1674,8 @@ export function buildWorldVisuals(
       if (world.roadInfoAt(x, z).factor > 0.25) continue;
       if (!isReed && world.riverInfoAt(x, z).distToEdge < 0.8) continue;
       const y = world.terrainHeightAt(x, z);
-      const s = isReed ? gRng.range(1.15, 1.95) : gRng.range(0.76, 1.65);
-      const sy = isReed ? s * 1.48 : s * gRng.range(0.56, 0.98);
+      const s = isReed ? gRng.range(1.15, 1.95) : gRng.range(0.6, 1.48);
+      const sy = isReed ? s * 1.48 : s * gRng.range(0.30, 0.71);
       dummy.position.set(x, y - 0.08, z);
       dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.14, 0.14));
       dummy.scale.set(s, sy, s);
@@ -1767,6 +1707,16 @@ export function buildWorldVisuals(
   addGrassAround(world.landmarks.ribbon_fields.x, world.landmarks.ribbon_fields.z, 64, 1800, false, 0.08);
   addGrassAround(world.landmarks.northlight_ridge.x, world.landmarks.northlight_ridge.z, 62, 1600, false, 0.05);
   addGrassAround(world.pond.x, world.pond.z, 52, 1800, false, 0.08);
+
+  // Bunched wildflowers along sunny field margins. Keep the center line clear.
+  for (const road of world.roads) {
+    if (road.kind === 'foot') continue;
+    for (const p of road.points) {
+      if (gRng.next() > 0.26) continue;
+      const side = gRng.sign() * (p.width*0.5 + gRng.range(1.7,3.7));
+      addGrassAround(p.x + p.tz*side,p.z-p.tx*side,2.2,14,false,0.36);
+    }
+  }
 
   // Lush riverbank tufts lining both banks of the river
   for (let i = 0; i < world.river.length; i++) {
@@ -1854,11 +1804,7 @@ export function buildWorldVisuals(
   }
 
   const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms));
-  const grassMaxCount = grassRecs.length;
-  const grassIm = track(new THREE.InstancedMesh(grassGeo, grassMat, grassMaxCount));
-  writeMatrices(grassIm, grassMatrixData);
-  grassIm.computeBoundingSphere();
-  group.add(grassIm);
+  const meadow = track(buildMeadow(group, grassGeo, grassMat, grassMatrixData));
 
   let flowerIm: THREE.InstancedMesh | null = null;
   const flowerMaxCount = flowerColors.length;
@@ -2032,7 +1978,8 @@ export function buildWorldVisuals(
     }
 
     const reedDryBlend = season === 'autumn' || season === 'winter' ? 0.65 : 0.2;
-    grassRecs.forEach((rec, i) => {
+    meadow.recolor((i) => {
+      const rec = grassRecs[i];
       if (rec.isCrop) {
         tempColor.copy(rec.cropSlot === 0 ? pal.cropColorA : rec.cropSlot === 1 ? pal.cropColorB : pal.cropColorC);
       } else if (rec.isReed) {
@@ -2040,21 +1987,19 @@ export function buildWorldVisuals(
       } else {
         tempColor.copy(pal.grassMid).lerp(pal.grassLight, rec.tint * 0.75);
       }
-      grassIm.setColorAt(i, tempColor);
+      return tempColor;
     });
-    if (grassIm.instanceColor) grassIm.instanceColor.needsUpdate = true;
+    if (flowerIm) flowerIm.visible = season !== 'winter';
+    if (lupineIm) lupineIm.visible = season !== 'winter';
+    if (fernIm) fernIm.visible = season !== 'winter';
   };
 
   updateSeasonColors(initialSeason);
 
-  const ratioForQuality = (q: QualityPreset) => (q === 'low' ? 0.65 : q === 'high' ? 1.0 : 0.85);
-  const builtRatio = ratioForQuality(quality);
   const updateQuality = (q: QualityPreset) => {
-    const scale = Math.min(1, ratioForQuality(q) / builtRatio);
-    grassIm.count = Math.max(0, Math.round(grassMaxCount * scale));
-    if (flowerIm) flowerIm.count = Math.max(0, Math.round(flowerMaxCount * scale));
-    if (lupineIm) lupineIm.count = Math.max(0, Math.round(lupineMaxCount * scale));
-    if (fernIm) fernIm.count = Math.max(0, Math.round(fernMaxCount * scale));
+    meadow.quality(q);
+    pigment.anisotropy = q === 'low' ? 1 : q === 'balanced' ? 2 : 4;
+    pigment.needsUpdate = true;
   };
   updateQuality(quality);
 
@@ -2062,6 +2007,7 @@ export function buildWorldVisuals(
     group,
     skyMesh,
     animated,
+    updateView: meadow.update,
     updateSeasonColors,
     updateQuality,
     dispose: () => {

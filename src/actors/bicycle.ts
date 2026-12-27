@@ -269,25 +269,6 @@ export function createBicycleRig(
   lampLens.position.set(0, -0.17, 0.304);
   forkPivot.add(lampLens);
 
-  // Subtle warm forward light cone radiating from dynamo headlamp on dark evenings & nights
-  const beamGeo = track(new THREE.ConeGeometry(1.15, 4.8, 16, 1, true));
-  beamGeo.translate(0, -2.4, 0);
-  beamGeo.rotateX(-Math.PI * 0.56);
-  const beamMat = track(
-    new THREE.MeshBasicMaterial({
-      color: 0xffd282,
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    }),
-  );
-  const lampBeam = new THREE.Mesh(beamGeo, beamMat);
-  lampBeam.position.set(0, -0.17, 0.32);
-  lampBeam.renderOrder = 3;
-  forkPivot.add(lampBeam);
-
   const frontWheel = makeWheel();
   frontWheel.position.set(0, -0.57, 0.21);
   forkPivot.add(frontWheel);
@@ -324,8 +305,7 @@ export function createBicycleRig(
 
     lampLens.visible = true;
     lampMat.uniforms.uEmissiveNight.value = lanternLevel > 0.08 ? 0.95 : 0.05;
-    lampBeam.visible = lanternLevel > 0.08;
-    beamMat.opacity = lanternLevel * 0.13;
+
     bell.position.y = 0.14 + (state.bellTimer > 0 ? Math.sin(state.bellTimer * 60) * 0.008 : 0);
   };
 

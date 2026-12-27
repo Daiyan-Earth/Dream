@@ -1083,6 +1083,7 @@ export class PaintedValleyEngine {
     // 1. Advance environment clock & season colors
     const { seasonChanged } = advanceClock(this.env, dt);
     if (seasonChanged) {
+      this.env.weather = defaultWeatherForSeason(this.env.season);
       this.worldVisuals?.updateSeasonColors(this.env.season);
     }
 
@@ -1349,7 +1350,11 @@ export class PaintedValleyEngine {
     const lanternX = this.traveler.x - cosY * 0.26 + sinY * 0.34;
     const lanternZ = this.traveler.z + sinY * 0.26 + cosY * 0.34;
     const lanternY = this.traveler.y + 0.98;
-    u.uLanternPos.value.set(lanternX, lanternY, lanternZ);
+    if (this.traveler.mode === 'bike') {
+      const aim = this.bike.yaw + this.bike.steerAngle;
+      const x = this.bike.x + 3.6 * Math.sin(aim), z = this.bike.z + 3.6 * Math.cos(aim);
+      u.uLanternPos.value.set(x, this.world.surfaceHeightAt(x,z) + 1.4, z);
+    } else u.uLanternPos.value.set(lanternX, lanternY, lanternZ);
   }
 
   private updateCamera(dt: number) {
@@ -1484,6 +1489,7 @@ export class PaintedValleyEngine {
     this.updateCamera(rawDt);
 
     if (this.worldVisuals) {
+      this.worldVisuals.updateView(this.camera.position);
       this.worldVisuals.skyMesh.position.copy(this.camera.position);
     }
 

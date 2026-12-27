@@ -126,9 +126,13 @@ vec3 applyPainterlyLight(
 export function createPaintedTerrainMaterial(
   brushTex: THREE.Texture,
   u: PaintUniforms,
+  layers: THREE.Texture,
+  pigment: THREE.Texture,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
+      uLayers: { value: layers },
+      uPigment: { value: pigment },
       uBrushTex: { value: brushTex },
       uTime: u.uTime,
       uSunDir: u.uSunDir,
@@ -169,6 +173,8 @@ export function createPaintedTerrainMaterial(
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform sampler2D uLayers;
+      uniform sampler2D uPigment;
       uniform sampler2D uBrushTex;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
@@ -227,8 +233,16 @@ export function createPaintedTerrainMaterial(
 
         // Soft feathered road verge (subtle base tint; primary crisp ribbon sits flush above on road mesh!)
         float roadNoise = (bNear.r - 0.5) * 0.22 + (bMid.g - 0.5) * 0.16;
-        float roadF = smoothstep(0.18, 0.82, clamp(vMask.x + roadNoise, 0.0, 1.0));
-        float tracks = smoothstep(0.22, 0.72, vMask.y);
+        vec2 mapUV = vWorldPos.xz / 768.0 + 0.5;
+        vec3 layers = texture2D(uLayers, mapUV).rgb;
+        float roadF = smoothstep(0.08,0.89,layers.r + roadNoise);
+        vec2 p = vWorldPos.xz;
+        vec3 fleck = texture2D(uPigment, mat2(0.86,0.51,-0.51,0.86)*p*0.105).rgb;
+        vec3 wide = texture2D(uPigment, p*vec2(0.028,0.05)).rgb;
+        vec3 stroke = mix(fleck,wide,0.36 + 0.46*detailFade);
+        float projectedShade = texture2D(uLayers, mapUV + uSunDir.xz * 0.0065).g;
+        float shade = clamp(0.38*layers.g+projectedShade*(0.61+0.36*stroke.r),0.0,1.0);
+        float tracks = layers.b;
         vec3 roadCol = mix(uRoadMid, uRoadTrack, tracks * (0.6 + (brush.r - 0.5) * 0.32));
         roadCol *= 0.84 + brush.g * 0.26;
         // Darken soft mossy grass shoulder right next to the path edge
@@ -248,7 +262,11 @@ export function createPaintedTerrainMaterial(
         vec3 snowCol = mix(vec3(0.76, 0.84, 0.91), vec3(0.94, 0.97, 0.99), brush.b);
         ground = mix(ground, snowCol, clamp(snowAmt, 0.0, 0.94));
 
-        ground *= 0.9 + (brush.r - 0.5) * 0.24;
+        // Pigment and bristle edges stay on the same patch at any viewing angle.
+        ground *= 0.97 + (stroke.r-0.5)*0.65 + (stroke.g-0.5)*0.18 + (brush.r-0.5)*0.21;
+        ground *= mix(vec3(0.89,0.95,1.14), vec3(1.13,1.04,0.83),stroke.b);
+        ground *= mix(vec3(1.0),vec3(0.31,0.42,0.67),shade);
+        ground = mix(ground,ground * vec3(0.78,0.92,1.18),snowAmt);
 
         vec3 finalCol = applyPainterlyLight(
           ground,
@@ -488,7 +506,7 @@ export function createFoliageStrokeMaterial(
       varying float vAlive;
 
       void main() {
-        float dropThreshold = aKind < 0.5 ? uLeafLoss * 0.78 : (aKind > 1.5 ? uLeafLoss * 0.6 : 0.0);
+        float dropThreshold = aKind < 0.5 ? uLeafLoss * 0.97 : (aKind > 1.5 ? uLeafLoss * 0.96 : 0.0);
         vAlive = step(dropThreshold, aSeasonOffset);
         if (vAlive < 0.5) {
           vUv = uv;
@@ -554,8 +572,11 @@ export function createFoliageStrokeMaterial(
         vec3 brush = texture2D(uAtlas, cellUV).rgb;
         if (brush.r < 0.34) discard;
 
+        float edge = min(min(vUv.x,1.0-vUv.x),min(vUv.y,1.0-vUv.y));
+        float grain = sin(54.0*vUv.x+9.0*vUv.y+5.0*brush.b);
+        if(edge < 0.047+0.036*grain) discard;
         // Subtle dark base to warm sunlit tip across each painted leaf cluster
-        vec3 albedo = vColor * mix(0.76, 1.18, vUv.y) * (0.88 + brush.g * 0.24);
+        vec3 albedo = vColor * mix(0.76, 1.18, vUv.y) * (0.73 + brush.g * 0.47 + 0.07*grain);
         if (vKind > 0.5 && vKind < 1.5 && uSnowFactor > 0.05) {
           float sMix = uSnowFactor * smoothstep(0.32, 0.85, vUv.y + brush.b * 0.25);
           albedo = mix(albedo, vec3(0.84, 0.91, 0.96), clamp(sMix * 0.88, 0.0, 0.9));
@@ -614,6 +635,7 @@ export function createGrassStrokeMaterial(
     },
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
+      uniform float uSnowFactor;
       uniform float uTime;
       uniform vec2 uWindDir;
       uniform float uWindStrength;
@@ -654,7 +676,7 @@ export function createGrassStrokeMaterial(
         float h = uv.y * uv.y;
         pos.x += uWindDir.x * sway * uWindStrength * h;
         pos.z += uWindDir.y * sway * uWindStrength * h;
-        pos.y *= mix(0.85, 1.0, vFade);
+        pos.y *= mix(0.85, 1.0, vFade) * (1.0-0.63*uSnowFactor);
 
         vec4 wp = modelMatrix * instanceMatrix * vec4(pos * vFade, 1.0);
         vWorldPos = wp.xyz;
@@ -1302,18 +1324,18 @@ export function createAlpineMountainMaterial(
 
         // Cool alpine granite rock base with subtle vertical strata
         float strata = sin(h * 0.14 + br.r * 3.0) * 0.5 + 0.5;
-        vec3 rockShadow = vec3(0.28, 0.36, 0.49);
+        vec3 rockShadow = vec3(0.10, 0.20, 0.34);
         vec3 rockLight = vec3(0.58, 0.65, 0.74);
         vec3 albedo = mix(rockShadow, rockLight, strata * 0.45 + br.g * 0.45);
 
         // Deep evergreen alpine forest skirt around lower mountain slopes
-        float forestLine = smoothstep(52.0, 14.0, h + (br.r - 0.5) * 16.0) * smoothstep(0.68, 0.28, slope);
+        float forestLine = (1.0-smoothstep(14.0,52.0,h+(br.r-0.5)*16.0)) * (1.0-smoothstep(0.28,0.68,slope));
         albedo = mix(albedo, vec3(0.11, 0.25, 0.18), forestLine * (1.0 - uSnowFactor * 0.75) * 0.85);
 
         // Crisp luminous snow caps clinging to high elevations & gentler ridges/ledges
-        float snowLineH = mix(72.0, 16.0, uSnowFactor);
+        float snowLineH = mix(107.0, 26.0, uSnowFactor);
         float snowAlt = smoothstep(snowLineH - 18.0, snowLineH + 34.0, h + (br.r - 0.5) * 26.0);
-        float snowSlope = smoothstep(0.68, 0.24, slope);
+        float snowSlope = (1.0-smoothstep(0.24, 0.68, slope));
         float snowAmt = clamp(snowAlt * snowSlope * 1.18 + smoothstep(snowLineH + 40.0, snowLineH + 85.0, h) * 0.65, 0.0, 1.0);
         vec3 snowCol = mix(vec3(0.66, 0.78, 0.92), vec3(0.96, 0.98, 1.0), smoothstep(0.08, 0.68, max(0.0, dot(N, uSunDir))));
         albedo = mix(albedo, snowCol, snowAmt);

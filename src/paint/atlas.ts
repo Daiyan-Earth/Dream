@@ -150,19 +150,19 @@ function drawGrassCluster(
   const rng = createStream(1, seed, 'grass_cluster');
   const baseY = y + h * 0.99;
   // Lush layered fan of 21 curved tapered alpine grass blades (dense low cushion + graceful sweeping tips)
-  const blades = 21;
+  const blades = 15;
   for (let i = 0; i < blades; i++) {
     const isShort = i % 3 === 1;
     const u = (i / (blades - 1)) * 2 - 1;
     const bx = x + w * (0.5 + u * 0.42) + rng.range(-5, 5);
-    const lean = u * w * rng.range(0.14, 0.34) + rng.range(-14, 14);
+    const lean = u * w * rng.range(0.08, 0.19) + rng.range(-15, 28);
     const tipX = bx + lean;
     const tipY = isShort
       ? y + h * rng.range(0.32, 0.56) + Math.abs(u) * h * 0.08
       : y + h * rng.range(0.03, 0.30) + Math.abs(u) * h * 0.1;
     const midX = bx + lean * 0.34 + rng.range(-6, 6);
     const midY = (baseY + tipY) * 0.52;
-    const halfBase = isShort ? rng.range(5.2, 8.2) : rng.range(3.8, 6.6);
+    const halfBase = isShort ? rng.range(6, 10) : rng.range(4, 9);
 
     const cov = 254;
     const strk = Math.round(95 + (i / blades) * 150);
@@ -170,7 +170,8 @@ function drawGrassCluster(
     ctx.fillStyle = `rgb(${cov}, ${strk}, ${Math.min(255, rel)})`;
     ctx.beginPath();
     ctx.moveTo(bx - halfBase, baseY);
-    ctx.quadraticCurveTo(midX - halfBase * 0.38, midY, tipX, tipY);
+    ctx.quadraticCurveTo(midX - halfBase, midY, tipX - 2, tipY);
+    ctx.lineTo(tipX + halfBase*0.4,tipY+3);
     ctx.quadraticCurveTo(midX + halfBase * 0.38, midY, bx + halfBase, baseY);
     ctx.closePath();
     ctx.fill();

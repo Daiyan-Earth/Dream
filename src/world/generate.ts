@@ -1476,7 +1476,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       lmDefs.copper_wood.x + Math.cos(a) * rad,
       lmDefs.copper_wood.z + Math.sin(a) * rad,
       6.5,
-      i < 70,
+      true,
     );
   }
 
@@ -1494,6 +1494,15 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       const a = tRng.range(0, Math.PI * 2);
       const rad = Math.sqrt(tRng.next()) * cl.rad;
       tryAddTree(cl.kind, cl.x + Math.cos(a) * rad, cl.z + Math.sin(a) * rad, 7.2, true);
+    }
+  }
+
+  // Groups with openings frame the first descent, leaving the mill corridor clear.
+  for (const [x,z,count] of [[-21,123,20],[30,108,16],[-35,69,20],[48,7,12],[-72,110,18]]) {
+    for (let i=0; i<count; i++) {
+      const a = i*2.4, r = 4.2*Math.sqrt(i);
+      tryAddTree(i%5===0 ? 'birch' : i%3===0 ? 'oak' : 'autumn',
+        x+Math.cos(a)*r,z+Math.sin(a)*r,6.1,true);
     }
   }
 
