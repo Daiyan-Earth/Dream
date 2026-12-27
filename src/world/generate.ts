@@ -1235,8 +1235,10 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     makeSeat('seat_pond', 'Reedwater Jetty Bench', 'bench', pondX + 26, pondZ - 4, pondX - 18, pondZ + 2, 1),
     makeSeat('seat_wood', 'Mossy Fallen Log', 'log', lmDefs.copper_wood.x + 6, lmDefs.copper_wood.z - 5, lmDefs.copper_wood.x - 18, lmDefs.copper_wood.z + 12, 3),
   ];
-  // Seats and logs are solid world props, while their approach points remain clear.
+  // Seats and logs are solid where their footprint does not intrude into a traversable road corridor.
   seats.forEach((seat) => {
+    const pad = seat.kind === 'log' ? 0.7 : 1.1;
+    if (!isClearOfRoads(seat.x, seat.z, pad)) return;
     colliders.push(seat.kind === 'log'
       ? { kind: 'circle', x: seat.x, z: seat.z, radius: 0.55, label: 'fallen_log' }
       : { kind: 'box', x: seat.x, z: seat.z, halfW: 1.08, halfD: 0.36, yaw: seat.facingYaw, label: 'bench' });
