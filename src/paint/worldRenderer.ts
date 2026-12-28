@@ -1547,8 +1547,19 @@ export function buildWorldVisuals(
   const birchTrees = otherTrees.filter((t) => t.kind === 'birch');
 
   const dummy = new THREE.Object3D();
-  group.add(woodlandSkeleton(darkTrees, barkMat, track));
-  group.add(woodlandSkeleton(birchTrees, birchBarkMat, track));
+  // Separate groves share a bark material but have independent frustum bounds.
+  // Only the orchard needs a single toggle for the GLB swap.
+  function addGroves(trees: typeof otherTrees, bark: THREE.Material) {
+    const chunks = new Map<string, typeof otherTrees>();
+    for (const tree of trees) {
+      const key = Math.floor(tree.x / 108) + ',' + Math.floor(tree.z / 108);
+      if (!chunks.has(key)) chunks.set(key, []);
+      chunks.get(key)!.push(tree);
+    }
+    for (const chunk of chunks.values()) group.add(woodlandSkeleton(chunk, bark, track));
+  }
+  addGroves(darkTrees, barkMat);
+  addGroves(birchTrees, birchBarkMat);
 
   // Soft contact shadow discs under trees
   const shadowMat = track(

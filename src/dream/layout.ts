@@ -10,6 +10,7 @@ export interface DreamLayout {
   sites: DreamSite[];
   spring: Vec3;
   wild: Vec3[];
+  beds: Vec3[];
 }
 export function layoutDream(w: Omit<WorldSpec, 'dream'>): DreamLayout {
   const rng = createStream(1, w.seed, 'moon gardens');
@@ -100,5 +101,5 @@ export function layoutDream(w: Omit<WorldSpec, 'dream'>): DreamLayout {
     }
   }
   w.colliders.push(...blocks);
-  return { sites, spring, wild };
+  return { sites, spring, wild, beds: [] };
 }

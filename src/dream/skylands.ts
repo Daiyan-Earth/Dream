@@ -150,7 +150,22 @@ export function skylands(w: WorldSpec, add: Patch) {
         b.z - dx * Math.sin(b.yaw) + dz * Math.cos(b.yaw),
       );
     const at = local(0, h, b.depth * 0.16);
-    turret(p, at.x, h - 0.91, at.z, Math.min(1.28, b.width * 0.145), k);
+    if (b.kind === 'cottage' && b.variant % 3 === 0) {
+      // Low slate fleche with open sides on the smaller cottages.
+      for (const side of [-1, 1]) {
+        const post = local(0.39 * side, h + 0.06, 0);
+        p.put('pillar', post.x, post.y, post.z, 0.084, 1.23, 0.084, bark);
+      }
+      p.put('roof', b.x, h + 0.62, b.z, 1.1, 1.95, 1.1, b.roofColor);
+      p.put('shard', b.x, h + 0.26, b.z, 0.21, 0.36, 0.21, light, 1.46);
+    } else if (b.kind === 'cottage' && b.variant % 3 === 1) {
+      for (const side of [-1, 1]) {
+        const peak = local(0, h - 0.7, side * b.depth * 0.31);
+        turret(p, peak.x, peak.y, peak.z, 0.49, (k + b.variant) % 5);
+      }
+    } else {
+      turret(p, at.x, h - 0.91, at.z, Math.min(1.28, b.width * 0.145), k);
+    }
     for (const side of [-1, 1]) {
       const start = local(b.width * 0.49 * side, b.y + b.height - 0.65, b.depth * 0.5);
       const end = local(b.width * 0.49 * side, b.y + b.height - 0.42, b.depth * 0.5 + 1.15);

@@ -245,6 +245,7 @@ export function gardens(w: WorldSpec, add: Patch) {
         z = cz + d * Math.cos(a);
       if (
         w.roadInfoAt(x, z).factor > 0.035 ||
+        Math.hypot(x - w.landmarks.mill_green.x, z - w.landmarks.mill_green.z) < 12.4 ||
         w.dream.sites.some(
           (site) => site.kind === 'gate' && Math.abs(x - site.x) < 1.6 && Math.abs(z - site.z) < 2.4,
         ) ||

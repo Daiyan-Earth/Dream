@@ -1,3 +1,4 @@
+import { oilFinish } from '../paint/finish';
 import { contactSegment } from '../paint/meadowLight';
 import { createClearanceIndex } from '../world/clearance';
 import * as THREE from 'three';
@@ -86,6 +87,7 @@ function detectSoftwareGl(): boolean {
 }
 
 export function buildCameraPresets(world: WorldSpec): CameraPreset[] {
+  const stalls = world.buildings.filter(b => b.hasStall);
   const mill = world.buildings.find((b) => b.kind === 'windmill');
   const mx = mill?.x ?? 57;
   const mz = mill?.z ?? -87;
@@ -95,6 +97,12 @@ export function buildCameraPresets(world: WorldSpec): CameraPreset[] {
   const rf = world.landmarks.ribbon_fields;
   const cw = world.landmarks.copper_wood;
   const nr = world.landmarks.northlight_ridge;
+  const stall = stalls.find(b => b.kind === 'bakery') ?? stalls[0] ?? world.buildings[0];
+  const front = (dx: number, dz: number, dy: number) => ({
+    x: stall.x + Math.cos(stall.yaw)*dx + Math.sin(stall.yaw)*dz,
+    z: stall.z - Math.sin(stall.yaw)*dx + Math.cos(stall.yaw)*dz,
+    y: stall.y + dy,
+  });
   const { spring, sites } = world.dream;
   const tree = sites.find((s) => s.kind === 'willow') ?? cw;
   const gate = sites.find((s) => s.kind === 'gate') ?? cw;
@@ -115,6 +123,14 @@ export function buildCameraPresets(world: WorldSpec): CameraPreset[] {
       target: { x: br.x - 2, y: br.deckY + 1.0, z: br.z - 2 },
       season: 'autumn',
       hour: 15.5,
+    },
+    {
+      id: 'LanternCourt',
+      label: 'Lantern Court',
+      position: front(4.1, stall.depth/2 + 9.2, 2.1),
+      target: front(0, stall.depth/2, 3.55),
+      season: 'summer',
+      hour: 18.9,
     },
     {
       id: 'MarketCorner',
@@ -187,6 +203,7 @@ export function buildCameraPresets(world: WorldSpec): CameraPreset[] {
 export class PaintedValleyEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
+  private finish = oilFinish();
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private isSoftwareGl: boolean;
@@ -321,6 +338,7 @@ export class PaintedValleyEngine {
     this.renderer.toneMappingExposure = 1.04;
     // Painterly lighting & soft shadows are computed in GLSL + contact decals; disable unused shadowMap pass.
     this.renderer.shadowMap.enabled = false;
+    this.renderer.info.autoReset = false;
     this.applyQualityPixelRatio(this.settings.quality);
 
     this.renderer.domElement.style.display = 'block';
@@ -1690,7 +1708,9 @@ export class PaintedValleyEngine {
       this.worldVisuals.skyMesh.position.copy(this.camera.position);
     }
 
+    this.renderer.info.reset();
     this.renderer.render(this.scene, this.camera);
+    this.finish.draw(this.renderer, this.settings.quality);
 
     // Immediate HUD push when prompt/banner state flips; throttled refresh for clock/compass/fps
     this.fpsAccum += frameTime;
@@ -1846,6 +1866,7 @@ export class PaintedValleyEngine {
     this.bikeRig.dispose();
     this.textures.dispose();
     this.audio.dispose();
+    this.finish.dispose();
     this.renderer.dispose();
     dom.remove();
   }

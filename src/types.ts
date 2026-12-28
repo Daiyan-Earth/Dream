@@ -355,7 +355,7 @@ export interface ShareParams {
 }
 
 export interface CameraPreset {
-  id: 'OakOpening' | 'BridgeDeck' | 'MarketCorner' | 'OrchardSteps' | 'ForestFloor' | 'RidgeNight' | 'Moonfall' | 'StarGrove' | 'SkyVillage' | 'DreamGate';
+  id: 'OakOpening' | 'BridgeDeck' | 'MarketCorner' | 'OrchardSteps' | 'ForestFloor' | 'RidgeNight' | 'Moonfall' | 'StarGrove' | 'SkyVillage' | 'DreamGate' | 'LanternCourt';
   label: string;
   position: Vec3;
   target: Vec3;
