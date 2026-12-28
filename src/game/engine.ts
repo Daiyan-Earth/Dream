@@ -1,3 +1,4 @@
+import { contactSegment } from '../paint/meadowLight';
 import { createClearanceIndex } from '../world/clearance';
 import * as THREE from 'three';
 import {
@@ -1447,6 +1448,7 @@ export class PaintedValleyEngine {
 
     const u = this.uniforms;
     u.uTime.value = this.env.elapsed;
+    contactSegment(u.uContact.value, this.traveler, this.bike);
     u.uWindDir.value.set(this.env.windDirX, this.env.windDirZ);
     u.uWindStrength.value = this.env.windStrength;
     u.uSunDir.value.copy(this.lighting.sunDir);
@@ -1459,6 +1461,7 @@ export class PaintedValleyEngine {
     u.uSkyZenith.value.copy(this.lighting.skyZenith);
     u.uSkyHorizon.value.copy(this.lighting.skyHorizon);
     u.uDaylight.value = this.lighting.daylight;
+    u.uRainAmount.value = this.env.weather === 'shower' || this.env.weather === 'snow' ? 1 : 0;
     u.uLanternLevel.value = this.lighting.lanternLevel;
     u.uAuroraIntensity.value = this.lighting.auroraIntensity;
     const sinY = Math.sin(this.traveler.yaw);

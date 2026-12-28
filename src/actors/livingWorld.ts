@@ -975,7 +975,7 @@ export function createLivingWorld(
           time * 1.3 + lf.phase,
           Math.cos(time * 1.7 + lf.phase) * 0.9,
         );
-        const s = season === 'summer' ? lf.scale * 0.52 : lf.scale;
+        const s = lf.scale * (season === 'summer' ? 0.23 : season === 'spring' ? 0.42 : 0.78);
         dummy.scale.setScalar(s);
         dummy.updateMatrix();
         leafMesh.setMatrixAt(i, dummy.matrix);

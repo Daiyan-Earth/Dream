@@ -300,7 +300,7 @@ function buildAlpineRidgeGeo(
 function buildLupineSpikeGeo(): THREE.BufferGeometry {
   const planes: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 2; i++) {
-    const p = new THREE.PlaneGeometry(0.58, 1.24, 1, 1);
+    const p = new THREE.PlaneGeometry(0.29, 1.16, 1, 3);
     p.translate(0, 0.58, 0);
     p.rotateY((i * Math.PI) / 2 + 0.35);
     planes.push(p.toNonIndexed());
@@ -1938,7 +1938,7 @@ export function buildWorldVisuals(
 
   const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms, layers));
   const meadow = track(buildMeadow(group, grassGeo, grassMat, grassMatrixData));
-  const vegetation = track(buildVegetation(group, world, uniforms, grassRecs, grassMatrixData, visible => {
+  const vegetation = track(buildVegetation(group, world, uniforms, grassRecs, grassMatrixData, layers, visible => {
     orchardTrunks.visible = visible;
     const matrix = new THREE.Matrix4();
     foliageRecords.forEach((rec,i) => {

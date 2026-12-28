@@ -1,6 +1,8 @@
+import { bendGrass, meadowLight } from './meadowLight';
 import * as THREE from 'three';
 
 export interface PaintUniforms {
+  uContact: { value: THREE.Vector4 };
   uTime: { value: number };
   uWindDir: { value: THREE.Vector2 };
   uWindStrength: { value: number };
@@ -31,6 +33,7 @@ export interface PaintUniforms {
 
 export function createSharedPaintUniforms(): PaintUniforms {
   return {
+    uContact: { value: new THREE.Vector4() },
     uTime: { value: 0 },
     uWindDir: { value: new THREE.Vector2(0.8, 0.45) },
     uWindStrength: { value: 1.0 },
@@ -120,7 +123,8 @@ vec3 applyPainterlyLight(
   // Cool air pools lower in the valley. Keep the immediate foreground crisp.
   float air = smoothstep(18.0, 170.0, camDist) * (1.0 - smoothstep(8.0, 70.0, worldPos.y));
   float fogF = 1.0 - exp(-pow(camDist * fogDensity, 1.55) - 0.095 * air);
-  col = mix(col, fogColor, clamp(fogF, 0.0, 0.96));
+  vec3 valleyMist = fogColor * mix(vec3(1.0),vec3(0.72,0.88,1.04),air);
+  col = mix(col, valleyMist, clamp(fogF, 0.0, 0.96));
   return col;
 }
 `;
@@ -180,6 +184,8 @@ export function createPaintedTerrainMaterial(
       uniform float uLeafLoss;
       uniform vec2 uSquare;
       uniform sampler2D uLayers;
+      uniform float uTime;
+      ${meadowLight}
       uniform sampler2D uPigment;
       uniform sampler2D uBrushTex;
       uniform vec3 uSunDir;
@@ -241,7 +247,9 @@ export function createPaintedTerrainMaterial(
         float roadNoise = (bNear.r - 0.5) * 0.46 + (bMid.g - 0.5) * 0.30;
         vec2 mapUV = vWorldPos.xz / 768.0 + 0.5;
         vec3 layers = texture2D(uLayers, mapUV).rgb;
-        float roadF = smoothstep(0.08,0.89,layers.r + roadNoise);
+        float roadF = smoothstep(0.045,0.92,layers.r + roadNoise);
+        // Keep the worn center continuous through the loose, painted edges.
+        roadF = max(roadF,0.92*smoothstep(0.5,0.92,layers.r));
         vec2 p = vWorldPos.xz;
         vec3 fleck = texture2D(uPigment, mat2(0.86,0.51,-0.51,0.86)*p*0.105).rgb;
         vec3 wide = texture2D(uPigment, p*vec2(0.028,0.05)).rgb;
@@ -271,7 +279,10 @@ export function createPaintedTerrainMaterial(
         // Tight moist riverbank gravel & dark mossy pebbles strictly along actual shoreline
         float bankMask = smoothstep(0.08, 0.85, vShore + (brush.r - 0.5) * 0.18) * (1.0 - roadF * 0.65);
         vec3 sandCol = mix(vec3(0.26, 0.24, 0.21), vec3(0.46, 0.41, 0.34), brush.r);
-        ground = mix(ground, sandCol, bankMask * 0.72);
+        float wet = smoothstep(0.62,0.98,vShore + (fleck.g-0.5)*0.21);
+        vec3 pebbles = mix(sandCol,vec3(0.55,0.49,0.38),smoothstep(0.58,0.75,fleck.r));
+        vec3 bank = mix(vec3(0.11,0.24,0.11),pebbles,smoothstep(0.12,0.63,bankMask));
+        ground = mix(ground,bank*mix(vec3(1.),vec3(0.43,0.60,0.68),wet),bankMask*0.91);
 
         // Offset rows of warm stone around the village fountain.
         vec2 square = p - uSquare;
@@ -296,6 +307,7 @@ export function createPaintedTerrainMaterial(
         ground *= mix(vec3(0.67,0.83,1.09), vec3(1.13,1.06,0.84), smoothstep(0.29,0.68,wide.b));
         ground *= mix(vec3(0.89,0.95,1.14), vec3(1.13,1.04,0.83),stroke.b);
         ground *= mix(vec3(1.0),vec3(0.22,0.35,0.62),shade);
+        ground *= fieldLight(p,uTime,uSunIntensity);
         ground = mix(ground,ground * vec3(0.78,0.92,1.18),snowAmt);
 
         vec3 finalCol = applyPainterlyLight(
@@ -650,6 +662,7 @@ export function createGrassStrokeMaterial(
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
+      uContact: u.uContact,
       uLayers: { value: layers },
       uAtlas: { value: atlasTex },
       uTime: u.uTime,
@@ -668,6 +681,7 @@ export function createGrassStrokeMaterial(
     },
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
+      ${bendGrass}
       uniform float uSnowFactor;
       uniform float uTime;
       uniform vec2 uWindDir;
@@ -712,12 +726,15 @@ export function createGrassStrokeMaterial(
         pos.y *= mix(0.85, 1.0, vFade) * (1.0-0.63*uSnowFactor);
 
         vec4 wp = modelMatrix * instanceMatrix * vec4(pos * vFade * mix(0.64, 1.0, smoothstep(2.0, 9.0, camDist)), 1.0);
+        wp.xyz += partStems(origin.xz, max(0.,wp.y-origin.y)*uv.y);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D uLayers;
+      uniform float uTime;
+      ${meadowLight}
       uniform sampler2D uAtlas;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
@@ -750,7 +767,7 @@ export function createGrassStrokeMaterial(
         vec2 shadeUV = vWorldPos.xz/768.0 + 0.5;
         float foliageShade = texture2D(uLayers,shadeUV + uSunDir.xz * (0.005 / max(0.50, uSunDir.y))).g;
         albedo *= mix(vec3(1.0),vec3(0.23,0.38,0.65),foliageShade);
-        albedo *= 0.64+0.66*brush.g;
+        albedo *= (0.64+0.66*brush.g)*fieldLight(vWorldPos.xz,uTime,uSunIntensity);
         if (uSnowFactor > 0.1) {
           albedo = mix(albedo, vec3(0.86, 0.91, 0.96), uSnowFactor * smoothstep(0.42, 0.92, vUv.y) * 0.85);
         }
@@ -1562,6 +1579,7 @@ export function createLupineMaterial(
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
+      uContact: u.uContact,
       uTex: { value: lupineTex },
       uTime: u.uTime,
       uWindDir: u.uWindDir,
@@ -1579,6 +1597,7 @@ export function createLupineMaterial(
     },
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
+      ${bendGrass}
       uniform float uTime;
       uniform vec2 uWindDir;
       uniform float uWindStrength;
@@ -1609,6 +1628,7 @@ export function createLupineMaterial(
         pos.x += uWindDir.x * sway;
         pos.z += uWindDir.y * sway;
         vec4 wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);
+        wp.xyz += partStems(origin.xz, max(0.,wp.y-origin.y)*uv.y);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -1635,13 +1655,13 @@ export function createLupineMaterial(
 
       void main() {
         if (vFade < 0.05) discard;
-        vec3 t = texture2D(uTex, vUv).rgb;
-        float alpha = max(t.r, t.g);
+        vec4 t = texture2D(uTex, vUv);
+        float alpha = t.a;
         if (alpha < 0.35) discard;
 
         // Emerald stem/base leaves vs bright pastel pink/lavender/violet blossom florets!
         vec3 leafCol = vec3(0.14, 0.42, 0.20) * (0.72 + t.b * 0.55);
-        vec3 bloomCol = vBloomColor * (0.78 + t.b * 0.45);
+        vec3 bloomCol = vBloomColor * (0.28 + t.b * 0.81);
         vec3 albedo = mix(leafCol, bloomCol, smoothstep(0.2, 0.7, t.r));
 
         vec3 col = applyPainterlyLight(
