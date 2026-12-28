@@ -1697,6 +1697,11 @@ export function buildWorldVisuals(
   const inSquare = (x:number,z:number) => Math.hypot(x-square.x,z-square.z)<12;
   const gRng = createStream(1, world.seed, 'grass_strokes');
   const targetGrass = 44000;
+  // Keep nearby vegetation readable around the traveler while retaining full distant meadow density.
+  const nearTravelerGrassScale = (x: number, z: number) => {
+    const distance = Math.hypot(x - world.spawn.x, z - world.spawn.z);
+    return 0.72 + Math.min(1, Math.max(0, (distance - 8) / 28)) * 0.28;
+  };
   interface GrassRec {
     isCrop: boolean;
     cropSlot: 0 | 1 | 2;
@@ -1720,8 +1725,9 @@ export function buildWorldVisuals(
       if (inSquare(x,z) || world.roadInfoAt(x, z).factor > 0.25) continue;
       if (!isReed && world.riverInfoAt(x, z).distToEdge < 0.8) continue;
       const y = world.terrainHeightAt(x, z);
-      const s = isReed ? gRng.range(1.15, 1.95) : gRng.range(0.6, 1.48);
-      const sy = isReed ? s * 1.48 : s * gRng.range(0.30, 0.71);
+      const proximityScale = nearTravelerGrassScale(x, z);
+      const s = (isReed ? gRng.range(1.05, 1.65) : gRng.range(0.6, 1.38)) * proximityScale;
+      const sy = isReed ? s * 1.35 : s * gRng.range(0.30, 0.71);
       dummy.position.set(x, y - 0.08, z);
       dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.14, 0.14));
       dummy.scale.set(s, sy, s);
@@ -1775,7 +1781,7 @@ export function buildWorldVisuals(
       const z = rs.z + pz * side * dist;
       if (world.roadInfoAt(x, z).factor > 0.3) continue;
       const y = world.terrainHeightAt(x, z);
-      const s = gRng.range(0.9, 1.65);
+      const s = gRng.range(0.82, 1.38) * nearTravelerGrassScale(x, z);
       dummy.position.set(x, y - 0.08, z);
       dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.1, 0.1));
       dummy.scale.set(s, s * gRng.range(1.05, 1.48), s);
@@ -1793,7 +1799,8 @@ export function buildWorldVisuals(
     const ry = world.terrainHeightAt(rx, rz);
     dummy.position.set(rx, Math.max(ry, world.pond.waterY - 0.3), rz);
     dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.1, 0.1));
-    dummy.scale.set(1.2, gRng.range(1.65, 2.65), 1.2);
+    const reedScale = nearTravelerGrassScale(rx, rz);
+    dummy.scale.set(1.0 * reedScale, gRng.range(1.35, 2.05) * reedScale, 1.0 * reedScale);
     dummy.updateMatrix();
     pushMatrix(grassMatrixData, dummy.matrix);
     grassRecs.push({ isCrop: false, cropSlot: 0, isReed: true, tint: gRng.next() });
@@ -1828,8 +1835,8 @@ export function buildWorldVisuals(
     const z = gRng.range(-235, 215);
     if (inSquare(x,z) || world.roadInfoAt(x, z).factor > 0.25) continue;
     if (world.riverInfoAt(x, z).distToEdge < 0.85) continue;
-    const s = gRng.range(0.85, 1.72);
-    const sy = s * gRng.range(0.58, 1.02);
+    const s = gRng.range(0.78, 1.42) * nearTravelerGrassScale(x, z);
+    const sy = s * gRng.range(0.58, 0.96);
     const y = world.terrainHeightAt(x, z);
     dummy.position.set(x, y - 0.08, z);
     dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.12, 0.12));

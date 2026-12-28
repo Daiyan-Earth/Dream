@@ -1190,16 +1190,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       cropKind: cropKinds[i % cropKinds.length],
     };
     terraces.push(terrace);
-    // Match the visible retaining wall (BoxGeometry(length, height + 1, 0.9)).
-    colliders.push({
-      kind: 'box',
-      x: terrace.x,
-      z: terrace.z,
-      halfW: terrace.length * 0.5,
-      halfD: 0.5,
-      yaw: terrace.yaw,
-      label: 'terrace_wall',
-    });
+    // Terrace wall collision is deferred until its layout is split around the traversable road corridor.
   }
 
   // Seats / resting spots (6+ across valley, each with clear exit and scenic framing!).
@@ -1244,8 +1235,10 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     makeSeat('seat_pond', 'Reedwater Jetty Bench', 'bench', pondX + 26, pondZ - 4, pondX - 18, pondZ + 2, 1),
     makeSeat('seat_wood', 'Mossy Fallen Log', 'log', lmDefs.copper_wood.x + 6, lmDefs.copper_wood.z - 5, lmDefs.copper_wood.x - 18, lmDefs.copper_wood.z + 12, 3),
   ];
-  // Seats and logs are solid world props, while their approach points remain clear.
+  // Seats and logs are solid where their footprint does not intrude into a traversable road corridor.
   seats.forEach((seat) => {
+    const pad = seat.kind === 'log' ? 0.7 : 1.1;
+    if (!isClearOfRoads(seat.x, seat.z, pad)) return;
     colliders.push(seat.kind === 'log'
       ? { kind: 'circle', x: seat.x, z: seat.z, radius: 0.55, label: 'fallen_log' }
       : { kind: 'box', x: seat.x, z: seat.z, halfW: 1.08, halfD: 0.36, yaw: seat.facingYaw, label: 'bench' });
@@ -1584,6 +1577,20 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     });
   }
 
+  // Boulders and river stones are solid; use their horizontal footprint, not visual height.
+  rocks.forEach((rock) => {
+    // River stones are decorative and may sit inside the river/bridge approach.
+    // Keep larger field boulders solid; their generator already enforces road clearance.
+    if (rock.isRiver) return;
+    colliders.push({
+      kind: 'circle',
+      x: rock.x,
+      z: rock.z,
+      radius: Math.max(rock.scaleX, rock.scaleZ) * 0.42,
+      label: 'boulder',
+    });
+  });
+
   // Spawn & parked bicycle right beside the fence at Lantern Oak!
   const spawnX = lmDefs.lantern_oak.x;
   const spawnZ = lmDefs.lantern_oak.z;
@@ -1721,7 +1728,17 @@ export function validateWorld(world: WorldSpec): ValidationReport {
         const t = j / Math.max(1, steps);
         const x = a.x + (b.x-a.x)*t, z = a.z + (b.z-a.z)*t;
         if (!free(x,z)) {
-          issues.push(road.id + ' blocked by an obstacle near ' + Math.round(a.dist) + ' m');
+          const blocker = world.colliders.find((collider) => {
+            const dx = x - collider.x, dz = z - collider.z;
+            if (collider.kind === 'circle') return Math.hypot(dx, dz) < (collider.radius ?? 0.5) + 0.45;
+            const cos = Math.cos(collider.yaw ?? 0), sin = Math.sin(collider.yaw ?? 0);
+            const localX = cos * dx - sin * dz, localZ = sin * dx + cos * dz;
+            const halfW = collider.halfW ?? 2, halfD = collider.halfD ?? 2;
+            const closestX = Math.max(-halfW, Math.min(halfW, localX));
+            const closestZ = Math.max(-halfD, Math.min(halfD, localZ));
+            return Math.hypot(localX - closestX, localZ - closestZ) < 0.45;
+          });
+          issues.push(road.id + ' blocked by ' + (blocker?.label ?? 'an obstacle') + ' near ' + Math.round(a.dist) + ' m');
           blocked = true;
           break;
         }
