@@ -1616,7 +1616,7 @@ export class PaintedValleyEngine {
     this.updateCamera(rawDt);
 
     if (this.worldVisuals) {
-      this.worldVisuals.updateView(this.camera.position);
+      this.worldVisuals.updateView(this.camera);
       this.worldVisuals.skyMesh.position.copy(this.camera.position);
     }
 
