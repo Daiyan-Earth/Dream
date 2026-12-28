@@ -34,12 +34,15 @@ export function grassSurface(world: WorldSpec, terrain: THREE.PlaneGeometry) {
 export function bladeTuft(near: boolean) {
   const geo = new THREE.InstancedBufferGeometry();
   const vertices: number[] = [], indices: number[] = [];
-  for (let blade = 0; blade < (near ? 9 : 6); blade++) {
+  for (let blade = 0; blade < (near ? 16 : 10); blade++) {
     const start = vertices.length / 3;
     vertices.push(-1, 0, blade, 1, 0, blade);
     if (near) {
-      vertices.push(-0.61, 0.57, blade, 0.61, 0.57, blade);
-      indices.push(start, start+1, start+2, start+2, start+1, start+3);
+      for (const [t,w] of [[0.28,0.93],[0.55,0.71],[0.79,0.39],[0.94,0.12]]) {
+        const k = vertices.length / 3;
+        vertices.push(-w,t,blade,w,t,blade);
+        indices.push(k-2,k-1,k,k,k-1,k+1);
+      }
     }
     const end = vertices.length / 3;
     vertices.push(0, 1, blade);
@@ -95,18 +98,22 @@ const vertexShader = /* glsl */ `
     if (fade < 0.02) return;
 
     float swath = 0.5 + 0.28*sin(xz.x*0.65 + sin(xz.y*0.52)*2.2) + 0.21*cos(xz.y*1.2+xz.x*0.51);
-    float height = (0.19 + 0.19*swath + 0.16*blade.z) * (0.74+0.43*clump.z)
+    float height = (0.11 + 0.16*swath + 0.23*blade.z) * (0.74+0.43*clump.z)
                  * fade * (1.0-road) * (1.0-0.83*snow);
     float t = position.y;
     float wave = sin(dot(xz,vec2(0.65,0.38))-time*1.82) + 0.32*sin(time*3.1+xz.y*2.8);
-    vec2 bend = (blade.xy - 0.5) * 0.72 + wind * (0.24+wave*0.26)*strength;
-    vec2 right = vec2(viewMatrix[0][0],viewMatrix[2][0]);
-    float width = spacing * mix(0.13,0.078,nearBand) * (0.7+0.6*blade.y);
-    vec2 shift = right * position.x * width + bend * height * t * (0.37+0.63*t);
+    vec2 bend = (blade.xy - 0.5) * 1.25 + wind * (0.32+wave*0.28)*strength;
+    float angle = blade.x * 6.2831853;
+    vec2 right = vec2(cos(angle),sin(angle));
+    if (nearBand < 0.5) right = normalize(mix(right,vec2(viewMatrix[0][0],viewMatrix[2][0]),0.65)+vec2(0.0001));
+    float width = spacing * mix(0.105,0.052,nearBand) * (0.65+0.7*blade.y);
+    vec2 shift = right * position.x * width + bend * height * t * t * (0.7+0.3*t);
     worldPoint = vec3(xz.x+shift.x,land.x-0.035+height*t,xz.y+shift.y);
     float shadow = textureLod(layers,uv + sun.xz * (0.005/max(0.50,sun.y)),0.0).g;
     vec3 base = mix(darkGrass,midGrass,0.26+swath*0.47+blade.x*0.25);
-    tint = mix(base*0.5, mix(midGrass,tips,0.34+0.58*blade.z),t);
+    base *= mix(vec3(0.82,0.94,1.05),vec3(1.10,1.02,0.78),blade.y);
+    vec3 upperTint = mix(base,tips,0.16+0.36*blade.z);
+    tint = mix(base*0.66,upperTint,smoothstep(0.0,0.92,t));
     tint *= mix(vec3(1.0),vec3(0.28,0.41,0.62),shadow);
     gl_Position = projectionMatrix * viewMatrix * vec4(worldPoint,1.0);
   }
@@ -118,7 +125,8 @@ const fragmentShader = /* glsl */ `
   uniform float intensity, glow, fog;
   void main() {
     float pool = max(0.0,1.0-distance(lamp,worldPoint)/8.5);
-    vec3 color = tint * (ambient*0.39 + sunlight*(0.34+intensity*0.52)
+    float pigment = 0.96 + 0.04*sin(worldPoint.y*87.0 + sin(worldPoint.x*31.0+worldPoint.z*27.0));
+    vec3 color = pigment * tint * (ambient*0.39 + sunlight*(0.34+intensity*0.52)
                + vec3(1.0,0.63,0.26)*glow*pool*pool);
     float air = distance(cameraPosition,worldPoint)*fog;
     gl_FragColor = vec4(mix(color,mist,1.0-exp(-pow(air,1.55))),1.0);
@@ -138,7 +146,7 @@ export function buildGrass(group: THREE.Group, world: WorldSpec, terrain: THREE.
       uniforms: {
         surface: {value: surface}, layers: {value: layers}, span: {value: terrain.parameters.width},
         seed: {value: (world.seed % 65521) / 65521}, square: {value: new THREE.Vector2(square.x,square.z)},
-        side: {value: 0}, spacing: {value: near ? 0.31 : 0.61}, nearBand: {value: Number(near)}, transition,
+        side: {value: 0}, spacing: {value: near ? 0.27 : 0.53}, nearBand: {value: Number(near)}, transition,
         wind: u.uWindDir, time: u.uTime, strength: u.uWindStrength, snow: u.uSnowFactor,
         sun: u.uSunDir, sunlight: u.uSunColor, ambient: u.uAmbientColor, intensity: u.uSunIntensity,
         lamp: u.uLanternPos, glow: u.uLanternLevel, mist: u.uFogColor, fog: u.uFogDensity,
@@ -203,7 +211,7 @@ export function buildGrass(group: THREE.Group, world: WorldSpec, terrain: THREE.
       }
     },
     quality(preset: QualityPreset) {
-      const sides = { low: [66,108], balanced: [110,164], high: [140,210] }[preset];
+      const sides = { low: [60,108], balanced: [106,174], high: [150,230] }[preset];
       transition.value = (sides[0]/2 - 2) * meshes[0].material.uniforms.spacing.value;
       meshes.forEach((mesh,i) => {
         mesh.geometry.instanceCount = 0;
