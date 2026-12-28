@@ -586,7 +586,7 @@ function createLupineSpikeTexture(seed: number): THREE.CanvasTexture {
   }
 
   // Lush stacked whorled blossom florets tapering smoothly to the spire tip!
-  const rows = 20;
+  const rows = 13;
   for (let r = 0; r < rows; r++) {
     const t = r / (rows - 1); // 0 bottom of bloom -> 1 spire tip
     const py = h * (0.64 - t * 0.58);
@@ -596,9 +596,9 @@ function createLupineSpikeTexture(seed: number): THREE.CanvasTexture {
       const fu = florets === 1 ? 0 : (f / (florets - 1)) * 2 - 1;
       const fx = cx + fu * rowWidth * rng.range(0.75, 1.05);
       const fy = py + rng.range(-3, 3);
-      const rx = rng.range(7.5, 12.0) * (1 - t * 0.38);
+      const rx = rng.range(6.0, 10.5) * (1 - t * 0.38);
       const ry = rng.range(5.5, 9.0) * (1 - t * 0.32);
-      const shade = Math.round(125 + t * 115 + rng.range(-20, 25));
+      const shade = Math.round(99 + t * 117 + rng.range(-49, 49));
       ctx.fillStyle = `rgb(255, 0, ${Math.min(255, Math.max(90, shade))})`;
       ctx.beginPath();
       ctx.ellipse(fx, fy, rx, ry, fu * 0.35 + rng.range(-0.2, 0.2), 0, Math.PI * 2);

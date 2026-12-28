@@ -1,0 +1,55 @@
+import { expect, it } from 'vitest';
+import * as THREE from 'three';
+import { butterflies, butterflySeason } from '../src/actors/butterflies';
+import { contactSegment } from '../src/paint/meadowLight';
+import { createSharedPaintUniforms } from '../src/paint/shaders';
+import type { TravelerState, BikeState } from '../src/types';
+
+it('parts grass under the feet and both wheels, with a bounded wake', () => {
+  const foot = { x:2, z:3, yaw:0, speed:0, mode:'foot' } as TravelerState;
+  const bike = { x:5, z:6, yaw:Math.PI/2, speed:0 } as BikeState;
+  const line = new THREE.Vector4();
+  expect(contactSegment(line,foot,bike).toArray()).toEqual([2,3,2,3]);
+  foot.speed = 4;
+  contactSegment(line,foot,bike);
+  expect(line.w).toBeCloseTo(2.36);
+  foot.mode = 'bike';
+  contactSegment(line,foot,bike);
+  expect(line.x).toBeCloseTo(5.58);
+  expect(line.z).toBeCloseTo(4.42);
+  bike.speed = 18;
+  contactSegment(line,foot,bike);
+  expect(line.z).toBeCloseTo(2.72);
+  expect(line.w).toBeCloseTo(6);
+});
+
+it('limits butterfly activity to warm, dry daylight and releases the wing batch', () => {
+  expect(butterflySeason('summer',1,0)).toBe(true);
+  expect(butterflySeason('summer',1,1)).toBe(false);
+  expect(butterflySeason('spring',0,0)).toBe(false);
+  expect(butterflySeason('autumn',1,0)).toBe(false);
+  const group = new THREE.Group();
+  const u = createSharedPaintUniforms();
+  u.uDaylight.value = 1;
+  const insects = butterflies(group,u);
+  const mesh = group.children[0] as THREE.InstancedMesh;
+  const eye = new THREE.Vector3();
+  insects.begin('spring');
+  insects.visit(42,0,0,eye);
+  expect(mesh.count).toBe(0);
+  insects.visit(0.5,0,0,eye);
+  insects.finish();
+  expect(mesh.count).toBe(2);
+  const start = mesh.instanceMatrix.array.slice(0,16);
+  u.uTime.value += 0.2;
+  insects.begin('spring');
+  insects.visit(0.5,0,0,eye);
+  insects.finish();
+  expect(mesh.instanceMatrix.array.slice(0,16)).not.toEqual(start);
+  insects.begin('winter');
+  insects.visit(0.5,0,0,eye);
+  insects.finish();
+  expect(mesh.visible).toBe(false);
+  insects.dispose();
+  expect(group.children).toHaveLength(0);
+});

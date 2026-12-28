@@ -1,3 +1,4 @@
+import { bendGrass, meadowLight } from '../paint/meadowLight';
 import * as THREE from 'three';
 import type { QualityPreset, WorldSpec } from '../types';
 import type { PaintUniforms } from '../paint/shaders';
@@ -54,7 +55,10 @@ export function bladeTuft(near: boolean) {
 }
 
 const vertexShader = /* glsl */ `
+  ${bendGrass}
+  ${meadowLight}
   attribute vec2 tile;
+  uniform float intensity;
   uniform sampler2D surface, layers;
   uniform float span, seed, side, spacing, nearBand, transition;
   uniform vec2 square, wind;
@@ -99,7 +103,7 @@ const vertexShader = /* glsl */ `
 
     float swath = 0.5 + 0.28*sin(xz.x*0.65 + sin(xz.y*0.52)*2.2) + 0.21*cos(xz.y*1.2+xz.x*0.51);
     float height = (0.11 + 0.16*swath + 0.23*blade.z) * (0.74+0.43*clump.z)
-                 * fade * (1.0-road) * (1.0-0.83*snow);
+                 * fade * (1.0-road) * (1.0-0.94*snow);
     float t = position.y;
     float wave = sin(dot(xz,vec2(0.65,0.38))-time*1.82) + 0.32*sin(time*3.1+xz.y*2.8);
     vec2 bend = (blade.xy - 0.5) * 1.25 + wind * (0.32+wave*0.28)*strength;
@@ -109,11 +113,13 @@ const vertexShader = /* glsl */ `
     float width = spacing * mix(0.105,0.066,nearBand) * (0.65+0.7*blade.y);
     vec2 shift = right * position.x * width + bend * height * t * t * (0.7+0.3*t);
     worldPoint = vec3(xz.x+shift.x,land.x-0.035+height*t,xz.y+shift.y);
+    worldPoint += partStems(xz,height*t*t);
     float shadow = textureLod(layers,uv + sun.xz * (0.005/max(0.50,sun.y)),0.0).g;
     vec3 base = mix(darkGrass,midGrass,0.26+swath*0.47+blade.x*0.25);
     base *= mix(vec3(0.82,0.94,1.05),vec3(1.10,1.02,0.78),blade.y);
     vec3 upperTint = mix(base,tips,0.16+0.36*blade.z);
     tint = mix(base*0.66,upperTint,smoothstep(0.0,0.92,t));
+    tint *= fieldLight(xz,time,intensity);
     tint *= mix(vec3(1.0),vec3(0.28,0.41,0.62),shadow);
     gl_Position = projectionMatrix * viewMatrix * vec4(worldPoint,1.0);
   }
@@ -144,7 +150,7 @@ export function buildGrass(group: THREE.Group, world: WorldSpec, terrain: THREE.
     const material = new THREE.ShaderMaterial({
       side: THREE.DoubleSide, vertexShader, fragmentShader,
       uniforms: {
-        surface: {value: surface}, layers: {value: layers}, span: {value: terrain.parameters.width},
+        uContact: u.uContact, surface: {value: surface}, layers: {value: layers}, span: {value: terrain.parameters.width},
         seed: {value: (world.seed % 65521) / 65521}, square: {value: new THREE.Vector2(square.x,square.z)},
         side: {value: 0}, spacing: {value: near ? 0.27 : 0.53}, nearBand: {value: Number(near)}, transition,
         wind: u.uWindDir, time: u.uTime, strength: u.uWindStrength, snow: u.uSnowFactor,

@@ -1,3 +1,5 @@
+import { butterflies } from '../actors/butterflies';
+import { bendGrass, meadowLight } from '../paint/meadowLight';
 import * as THREE from 'three';
 import { createStream } from '../world/rng';
 import type { QualityPreset, Season, WorldSpec } from '../types';
@@ -44,7 +46,7 @@ export function plantSites(world: WorldSpec, records: Stroke[], matrices: number
     else {
       const patch = Math.sin(x*0.58+Math.cos(z*0.4))+Math.sin(z*0.6);
       if (patch>0.83 && rng.next()<0.36)
-        add(x%8>0 ? 'flowers_pink':'flowers_white',x,y,z,rng.range(0.39,0.65),20);
+        add(Math.sin(x*0.17+z*0.22)>0 ? 'flowers_pink':'flowers_white',x,y,z,rng.range(0.39,0.65),20);
       else {
         const kind = patch < -1 ? 'grass_short' : rng.pick(grass);
         add(kind,x,y,z,rng.range(0.35,0.56),15);
@@ -61,7 +63,9 @@ export function plantSites(world: WorldSpec, records: Stroke[], matrices: number
       const a=rng.range(0,6.283), r=rng.range(1.4,3.8);
       const x=t.x+Math.sin(a)*r,z=t.z+Math.cos(a)*r;
       if (world.roadInfoAt(x,z).factor>0.05 || world.riverInfoAt(x,z).distToEdge<1 || !clear(x,z,1)) continue;
-      add(rng.pick(bushes),x,world.terrainHeightAt(x,z)-0.09,z,rng.range(0.68,1.18),35);
+      const shrub = t.kind==='oak' ? rng.pick(['bush_tall','bush_berry','bush_wide'])
+        : t.kind==='birch' ? rng.pick(['bush_small','bush_round']) : rng.pick(bushes);
+      add(shrub,x,world.terrainHeightAt(x,z)-0.09,z,rng.range(0.68,1.18),35);
     }
     // These models hang from the origin. Anchor them under the lower canopy.
     if (t.kind==='oak' && rng.next()<0.4)
@@ -85,10 +89,18 @@ export function plantSites(world: WorldSpec, records: Stroke[], matrices: number
   return sites;
 }
 
-function painted(map: THREE.Texture, u: PaintUniforms, grass: boolean) {
+function painted(map: THREE.Texture, u: PaintUniforms, name: string, layers: THREE.Texture) {
+  const grass = name.startsWith('grass_');
   return new THREE.ShaderMaterial({
-    uniforms:{ ...u, paint:{value:map}, meadow:{value:grass} }, side:THREE.DoubleSide,
+    uniforms:{ ...u, layers:{value:layers}, flexible:{value:grass || name.startsWith('flowers_') || name==='wheat'}, paint:{value:map}, meadow:{value:grass} }, side:THREE.DoubleSide,
     vertexShader: /* glsl */ `
+      ${bendGrass}
+      ${meadowLight}
+      uniform bool flexible;
+      uniform vec3 uSunDir;
+      uniform float uSunIntensity;
+      uniform sampler2D layers;
+      varying vec3 sunlight;
       attribute vec3 gustA, gustB;
       uniform float uTime,uWindStrength;
       uniform vec2 uWindDir;
@@ -100,12 +112,22 @@ function painted(map: THREE.Texture, u: PaintUniforms, grass: boolean) {
         float phase = uTime*2.094 - dot(root,uWindDir)*0.61;
         vec3 sway = gustA*(0.5+0.5*sin(phase)) + gustB*sin(phase*2.0+0.4);
         point=(instanceMatrix*vec4(position+sway*uWindStrength,1.)).xyz;
+        sunlight=fieldLight(point.xz,uTime,uSunIntensity);
+        if (flexible) {
+          // Quantized vertices have an offset origin. Estimate height from
+          // normalized local Y and the uniform instance scale.
+          float h=max(0.,position.y+0.57)*length(instanceMatrix[1].xyz);
+          point+=partStems(point.xz,h);
+          vec2 uvShade=root/768.+0.5+uSunDir.xz*(0.005/max(0.5,uSunDir.y));
+          sunlight*=mix(vec3(1.),vec3(0.34,0.5,0.72),textureLod(layers,uvShade,0.).g);
+        }
         tex=uv;
         shade=0.94+0.10*sin(root.x*2.4+root.y)+0.21*position.y;
         gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
       }
     `,
     fragmentShader: /* glsl */ `
+      varying vec3 sunlight;
       uniform sampler2D paint;
       uniform bool meadow;
       uniform vec3 uGrassDark,uGrassLight;
@@ -127,7 +149,7 @@ function painted(map: THREE.Texture, u: PaintUniforms, grass: boolean) {
         vec3 light=uAmbientColor*0.44+uSunColor*(0.34+0.52*uSunIntensity)
                   +vec3(1.,0.63,0.26)*uLanternLevel*pool*pool;
         float air=distance(point,cameraPosition)*uFogDensity;
-        gl_FragColor=vec4(mix(pigment.rgb*shade*light,uFogColor,1.-exp(-pow(air,1.55))),1.);
+        gl_FragColor=vec4(mix(pigment.rgb*shade*light*sunlight,uFogColor,1.-exp(-pow(air,1.55))),1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -136,7 +158,8 @@ function painted(map: THREE.Texture, u: PaintUniforms, grass: boolean) {
 }
 
 export function buildVegetation(group: THREE.Group, world: WorldSpec, u: PaintUniforms,
-  records: Stroke[], matrices: number[], fallback: (visible:boolean)=>void) {
+  records: Stroke[], matrices: number[], layers: THREE.Texture, fallback: (visible:boolean)=>void) {
+  const insects = butterflies(group,u);
   const loader = async () => {
     const [{GLTFLoader},{MeshoptDecoder}] = await Promise.all([
       import('three/addons/loaders/GLTFLoader.js'),
@@ -178,7 +201,7 @@ export function buildVegetation(group: THREE.Group, world: WorldSpec, u: PaintUn
       geo.setAttribute('gustB',b);
       geo.morphAttributes={};
       plant.updateMatrix();
-      const mesh=new THREE.InstancedMesh(geo,painted(map,u,name.startsWith('grass_')),name.startsWith('tree_') ? 32 : 256);
+      const mesh=new THREE.InstancedMesh(geo,painted(map,u,name,layers),name.startsWith('tree_') ? 32 : 256);
       const batch={mesh,map,local:plant.matrix};
       if (disposed || ![...active.values()].includes(name)) { release(batch); return; }
       mesh.name='vegetation/'+name;
@@ -187,7 +210,6 @@ export function buildVegetation(group: THREE.Group, world: WorldSpec, u: PaintUn
       mesh.count=0;
       batches.set(name,batch);
       group.add(mesh);
-
     } catch (error) {
       console.warn('Vegetation model unavailable',name,error);
     } finally { pending.delete(name); }
@@ -210,6 +232,7 @@ export function buildVegetation(group: THREE.Group, world: WorldSpec, u: PaintUn
     sphere.radius=s.scale*(tree || s.kind==='bamboo' ? 2.9 : 1.9);
     sphere.center.set(s.x,s.y+(hanging ? -1 : 1)*sphere.radius*0.6,s.z);
     if (!frustum.intersectsSphere(sphere)) return;
+    if (s.kind.startsWith('flowers_')) insects.visit(s.x,s.y,s.z,eye);
     const scale=s.scale*(1-THREE.MathUtils.smoothstep(Math.sqrt(d2)/range,0.72,1));
     dummy.position.set(s.x,s.y,s.z);
     dummy.rotation.set(0,s.yaw,0);
@@ -227,7 +250,6 @@ export function buildVegetation(group: THREE.Group, world: WorldSpec, u: PaintUn
       for (const list of cells.values()) list.forEach(register);
       const wanted=new Set(active.values());
       for (const [name,batch] of batches) if (!wanted.has(name)) {
-
         release(batch); batches.delete(name);
       }
       for (const name of wanted) if (name && !pending.has(name) && !batches.has(name)) void load(name);
@@ -245,11 +267,13 @@ export function buildVegetation(group: THREE.Group, world: WorldSpec, u: PaintUn
       }
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
       for (const {mesh} of batches.values()) mesh.count=0;
+      insects.begin(season);
       landmarks.forEach(submit);
       const r=23*factor;
       for (let x=Math.floor((eye.x-r)/cell);x<=Math.floor((eye.x+r)/cell);x++)
         for (let z=Math.floor((eye.z-r)/cell);z<=Math.floor((eye.z+r)/cell);z++)
           cells.get(key(x,z))?.forEach(submit);
+      insects.finish();
       for (const {mesh} of batches.values()) {
         mesh.visible=mesh.count>0;
         if (mesh.visible) mesh.instanceMatrix.needsUpdate=true;
@@ -257,6 +281,7 @@ export function buildVegetation(group: THREE.Group, world: WorldSpec, u: PaintUn
     },
     dispose() {
       disposed=true;
+      insects.dispose();
       batches.forEach(release);
       batches.clear();
     }
