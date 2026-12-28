@@ -1189,8 +1189,27 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       height: 1.5,
       cropKind: cropKinds[i % cropKinds.length],
     };
-    terraces.push(terrace);
-    // Terrace wall collision is deferred until its layout is split around the traversable road corridor.
+    // Split the actual rendered wall into road-safe runs. The distance to a
+    // polyline is 1-Lipschitz, so padding by half a cell protects its entire length.
+    const cells = Math.ceil(terrace.length / 0.5);
+    const step = terrace.length / cells;
+    const cos = Math.cos(terrace.yaw), sin = Math.sin(terrace.yaw);
+    let start = -1;
+    const emit = (end: number) => {
+      if (start < 0 || (end - start) * step < 1) return;
+      const offset = -terrace.length / 2 + (start + end) * step / 2;
+      const x = tx + offset * cos, z = tz - offset * sin;
+      const segment = { ...terrace, x, z, y: terrainHeightAt(x, z), length: (end - start) * step };
+      terraces.push(segment);
+      colliders.push({ kind: 'box', x, z, yaw: segment.yaw,
+        halfW: segment.length / 2, halfD: 0.45, label: 'terrace_wall' });
+    };
+    for (let j = 0; j <= cells; j++) {
+      const offset = -terrace.length / 2 + (j + 0.5) * step;
+      const safe = j < cells && isClearOfRoads(tx + offset * cos, tz - offset * sin, 1.5 + step / 2);
+      if (safe && start < 0) start = j;
+      if (!safe && start >= 0) { emit(j); start = -1; }
+    }
   }
 
   // Seats / resting spots (6+ across valley, each with clear exit and scenic framing!).
