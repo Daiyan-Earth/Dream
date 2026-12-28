@@ -1,3 +1,4 @@
+import { buildVegetation } from '../assets/vegetation';
 import { buildGrass } from '../assets/grass';
 import { villageKit } from '../assets/village';
 import { woodlandSkeleton } from '../assets/woodland';
@@ -1538,7 +1539,10 @@ export function buildWorldVisuals(
 
   // 11. INSTANCED SCULPTED BRANCHING TREE TRUNKS & ROCKS (zero naked straight cone sticks!)
   const otherTrees = world.trees.filter((t) => t.kind !== 'hero_oak');
-  const darkTrees = otherTrees.filter((t) => t.kind !== 'birch');
+  const orchardTrees = otherTrees.filter(t => t.kind === 'orchard');
+  const orchardTrunks = woodlandSkeleton(orchardTrees, barkMat, track);
+  group.add(orchardTrunks);
+  const darkTrees = otherTrees.filter(t => t.kind !== 'birch' && t.kind !== 'orchard');
   const birchTrees = otherTrees.filter((t) => t.kind === 'birch');
 
   const dummy = new THREE.Object3D();
@@ -1803,7 +1807,7 @@ export function buildWorldVisuals(
       const y = world.terrainHeightAt(x, z);
       const proximityScale = openingGrassScale(x, z);
       const s = (isReed ? gRng.range(1.05, 1.65) : gRng.range(0.6, 1.38)) * proximityScale;
-      const sy = isReed ? s * 1.35 : s * gRng.range(0.26, 0.62);
+      const sy = isReed ? s * 1.35 : s * gRng.range(0.18, 0.4);
       dummy.position.set(x, y - 0.08, z);
       dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.14, 0.14));
       dummy.scale.set(s, sy, s);
@@ -1912,7 +1916,7 @@ export function buildWorldVisuals(
     if (inSquare(x,z) || world.roadInfoAt(x, z).factor > 0.25) continue;
     if (world.riverInfoAt(x, z).distToEdge < 0.85) continue;
     const s = gRng.range(0.78, 1.42) * openingGrassScale(x, z);
-    const sy = s * gRng.range(0.58, 0.96);
+    const sy = s * gRng.range(0.24, 0.5);
     const y = world.terrainHeightAt(x, z);
     dummy.position.set(x, y - 0.08, z);
     dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.12, 0.12));
@@ -1934,6 +1938,17 @@ export function buildWorldVisuals(
 
   const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms, layers));
   const meadow = track(buildMeadow(group, grassGeo, grassMat, grassMatrixData));
+  const vegetation = track(buildVegetation(group, world, uniforms, grassRecs, grassMatrixData, visible => {
+    orchardTrunks.visible = visible;
+    const matrix = new THREE.Matrix4();
+    foliageRecords.forEach((rec,i) => {
+      if (rec.kind !== 2) return;
+      matrix.fromArray(foliageMatrixData, i*16);
+      if (!visible) matrix.makeScale(0,0,0);
+      foliageIm.setMatrixAt(i,matrix);
+    });
+    foliageIm.instanceMatrix.needsUpdate = true;
+  }));
   const blades = track(buildGrass(group, world, terrainGeo, layers, uniforms));
 
   let flowerIm: THREE.InstancedMesh | null = null;
@@ -2058,6 +2073,7 @@ export function buildWorldVisuals(
   const tempColor = new THREE.Color();
   const reedDryColor = new THREE.Color('#7a6a44');
   const updateSeasonColors = (season: Season) => {
+    vegetation.season(season);
     lilyMat.visible = season !== 'winter';
     lilyBloomMat.visible = season === 'spring' || season === 'summer';
     const pal = SEASON_PALETTES[season];
@@ -2119,7 +2135,7 @@ export function buildWorldVisuals(
       } else if (rec.isReed) {
         tempColor.copy(pal.grassDark).lerp(reedDryColor, reedDryBlend);
       } else {
-        tempColor.copy(pal.grassMid).lerp(pal.grassLight, rec.tint * 0.75);
+        tempColor.copy(pal.grassMid).lerp(pal.grassLight, rec.tint * 0.38);
       }
       return tempColor;
     });
@@ -2133,6 +2149,7 @@ export function buildWorldVisuals(
   const updateQuality = (q: QualityPreset) => {
     meadow.quality(q);
     blades.quality(q);
+    vegetation.quality(q);
     pigment.anisotropy = q === 'low' ? 1 : q === 'balanced' ? 2 : 4;
     pigment.needsUpdate = true;
   };
@@ -2145,6 +2162,7 @@ export function buildWorldVisuals(
     updateView(camera) {
       meadow.update(camera.position);
       blades.update(camera);
+      vegetation.update(camera);
     },
     updateSeasonColors,
     updateQuality,
