@@ -38,7 +38,7 @@ export function bladeTuft(near: boolean) {
     const start = vertices.length / 3;
     vertices.push(-1, 0, blade, 1, 0, blade);
     if (near) {
-      for (const [t,w] of [[0.28,0.93],[0.55,0.71],[0.79,0.39],[0.94,0.12]]) {
+      for (const [t,w] of [[0.36,0.85],[0.72,0.46]]) {
         const k = vertices.length / 3;
         vertices.push(-w,t,blade,w,t,blade);
         indices.push(k-2,k-1,k,k,k-1,k+1);
@@ -104,9 +104,9 @@ const vertexShader = /* glsl */ `
     float wave = sin(dot(xz,vec2(0.65,0.38))-time*1.82) + 0.32*sin(time*3.1+xz.y*2.8);
     vec2 bend = (blade.xy - 0.5) * 1.25 + wind * (0.32+wave*0.28)*strength;
     float angle = blade.x * 6.2831853;
-    vec2 right = vec2(cos(angle),sin(angle));
+    vec2 right = mix(vec2(viewMatrix[0][0],viewMatrix[2][0]),vec2(cos(angle),sin(angle)),0.24);
     if (nearBand < 0.5) right = normalize(mix(right,vec2(viewMatrix[0][0],viewMatrix[2][0]),0.65)+vec2(0.0001));
-    float width = spacing * mix(0.105,0.052,nearBand) * (0.65+0.7*blade.y);
+    float width = spacing * mix(0.105,0.066,nearBand) * (0.65+0.7*blade.y);
     vec2 shift = right * position.x * width + bend * height * t * t * (0.7+0.3*t);
     worldPoint = vec3(xz.x+shift.x,land.x-0.035+height*t,xz.y+shift.y);
     float shadow = textureLod(layers,uv + sun.xz * (0.005/max(0.50,sun.y)),0.0).g;
@@ -211,7 +211,7 @@ export function buildGrass(group: THREE.Group, world: WorldSpec, terrain: THREE.
       }
     },
     quality(preset: QualityPreset) {
-      const sides = { low: [60,108], balanced: [106,174], high: [150,230] }[preset];
+      const sides = { low: [60,108], balanced: [88,174], high: [122,230] }[preset];
       transition.value = (sides[0]/2 - 2) * meshes[0].material.uniforms.spacing.value;
       meshes.forEach((mesh,i) => {
         mesh.geometry.instanceCount = 0;
