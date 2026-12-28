@@ -19,6 +19,28 @@ it('keeps crown lighting aligned and geometry reusable across seasons', { timeou
     lupineSpike: texture, fernFrond: texture, dispose() {},
   }, createSharedPaintUniforms());
   try {
+    const bands = visuals.group.children.filter((obj): obj is THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial> =>
+      obj instanceof THREE.Mesh && obj.name.startsWith('grass/'));
+    expect(bands).toHaveLength(2);
+    const counts = () => bands.map(b => b.geometry.instanceCount);
+    const camera = new THREE.PerspectiveCamera(55, 1.7, 0.2, 1000);
+    camera.position.set(world.spawn.x, world.spawn.y + 2, world.spawn.z);
+    visuals.updateView(camera);
+    const original = counts();
+    for (const quality of ['low', 'high', 'balanced'] as const) {
+      visuals.updateQuality(quality);
+      visuals.updateView(camera);
+      bands.forEach(({ geometry, material }, i) => {
+        expect(geometry.instanceCount).toBeLessThan(material.uniforms.side.value ** 2);
+        expect(geometry.instanceCount).toBeGreaterThan(0);
+        if (quality === 'low') expect(geometry.instanceCount).toBeLessThan(original[i]);
+        if (quality === 'high') expect(geometry.instanceCount).toBeGreaterThan(original[i]);
+      });
+    }
+    expect(counts()).toEqual(original);
+    const surface = bands[0].material.uniforms.surface.value;
+    expect(surface).toBe(bands[1].material.uniforms.surface.value);
+    expect(surface.image.data.every(Number.isFinite)).toBe(true);
     const canopy = visuals.group.children.find((child): child is THREE.InstancedMesh =>
       child instanceof THREE.InstancedMesh && child.geometry.hasAttribute('aCrownNormal'));
     if (!canopy) throw new Error('No instanced canopy');

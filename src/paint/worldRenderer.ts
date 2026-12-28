@@ -1,3 +1,4 @@
+import { buildGrass } from '../assets/grass';
 import { villageKit } from '../assets/village';
 import { woodlandSkeleton } from '../assets/woodland';
 import { buildMeadow } from '../assets/meadow';
@@ -57,7 +58,7 @@ export interface WorldVisuals {
   skyMesh: THREE.Mesh;
   animated: AnimatedWorldRefs;
   updateSeasonColors: (season: Season) => void;
-  updateView: (eye: THREE.Vector3) => void;
+  updateView: (camera: THREE.Camera) => void;
   updateQuality: (quality: QualityPreset) => void;
   dispose: () => void;
 }
@@ -1933,6 +1934,7 @@ export function buildWorldVisuals(
 
   const grassMat = track(createGrassStrokeMaterial(textures.atlas, uniforms, layers));
   const meadow = track(buildMeadow(group, grassGeo, grassMat, grassMatrixData));
+  const blades = track(buildGrass(group, world, terrainGeo, layers, uniforms));
 
   let flowerIm: THREE.InstancedMesh | null = null;
   const flowerMaxCount = flowerColors.length;
@@ -2130,6 +2132,7 @@ export function buildWorldVisuals(
 
   const updateQuality = (q: QualityPreset) => {
     meadow.quality(q);
+    blades.quality(q);
     pigment.anisotropy = q === 'low' ? 1 : q === 'balanced' ? 2 : 4;
     pigment.needsUpdate = true;
   };
@@ -2139,7 +2142,10 @@ export function buildWorldVisuals(
     group,
     skyMesh,
     animated,
-    updateView: meadow.update,
+    updateView(camera) {
+      meadow.update(camera.position);
+      blades.update(camera);
+    },
     updateSeasonColors,
     updateQuality,
     dispose: () => {
