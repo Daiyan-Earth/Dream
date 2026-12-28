@@ -95,6 +95,9 @@ export function buildCameraPresets(world: WorldSpec): CameraPreset[] {
   const rf = world.landmarks.ribbon_fields;
   const cw = world.landmarks.copper_wood;
   const nr = world.landmarks.northlight_ridge;
+  const { spring, sites } = world.dream;
+  const tree = sites.find((s) => s.kind === 'willow') ?? cw;
+  const gate = sites.find((s) => s.kind === 'gate') ?? cw;
 
   return [
     {
@@ -136,6 +139,38 @@ export function buildCameraPresets(world: WorldSpec): CameraPreset[] {
       target: { x: cw.x - 14, y: cw.y + 3.8, z: cw.z - 12 },
       season: 'autumn',
       hour: 16.8,
+    },
+    {
+      id: 'Moonfall',
+      label: 'Moonfall',
+      position: { x: spring.x + 34, y: 24, z: spring.z + 47 },
+      target: { x: spring.x, y: 21, z: spring.z - 5 },
+      season: 'spring',
+      hour: 17.25,
+    },
+    {
+      id: 'StarGrove',
+      label: 'Star Willow',
+      position: { x: tree.x + 5, y: tree.y + 3.5, z: tree.z + 23 },
+      target: { x: tree.x, y: tree.y + 7.4, z: tree.z },
+      season: 'summer',
+      hour: 19.1,
+    },
+    {
+      id: 'DreamGate',
+      label: 'Moon Gate',
+      position: { x: gate.x, y: gate.y + 2.1, z: gate.z + 12 },
+      target: { x: gate.x, y: gate.y + 3.2, z: gate.z },
+      season: 'autumn',
+      hour: 20.3,
+    },
+    {
+      id: 'SkyVillage',
+      label: 'Sky Village',
+      position: { x: rf.x - 8, y: 49, z: rf.z + 63 },
+      target: { x: rf.x - 34, y: 48, z: rf.z + 28 },
+      season: 'winter',
+      hour: 15,
     },
     {
       id: 'RidgeNight',
@@ -250,6 +285,7 @@ export class PaintedValleyEngine {
   private currentFps = 60;
   private currentLandmarkId: string | null = null;
   private landmarkBannerTimer = 0;
+  private currentWonder: { name: string; subtitle: string } | null = null;
   private lastPromptKey = '';
   private lastBannerVisible = false;
   private onHudUpdate: (snap: HudSnapshot) => void;
@@ -397,6 +433,7 @@ export class PaintedValleyEngine {
     this.obstacleFree = createClearanceIndex(this.world.colliders);
     this.stoppingToPark = this.parkBlocked = false;
     this.presets = buildCameraPresets(this.world);
+    this.currentWonder = null;
 
     if (this.worldVisuals) {
       this.scene.remove(this.worldVisuals.skyMesh);
@@ -1238,6 +1275,35 @@ export class PaintedValleyEngine {
     } else if (!foundLandmark) {
       this.currentLandmarkId = null;
     }
+    const site = this.world.dream.sites.find(
+      (s) => Math.hypot(s.x - this.traveler.x, s.z - this.traveler.z) < (s.kind === 'gate' ? 6 : 9),
+    );
+    const falls = this.world.dream.spring;
+    const waterfallDistance = Math.hypot(this.traveler.x - falls.x, this.traveler.z - falls.z);
+    const name =
+      site?.kind === 'gate'
+        ? ['Moon Gate', 'Briar Gate', 'Mirror Gate'][site.variant]
+        : site
+          ? 'Star Willow'
+          : waterfallDistance < 13
+            ? 'Moonfall'
+            : '';
+    if (name && name !== this.currentWonder?.name) {
+      this.currentWonder = {
+        name,
+        subtitle:
+          site?.kind === 'gate'
+            ? 'The stones answer your footsteps'
+            : site
+              ? 'A garden of hanging stars'
+              : 'Water from a floating garden',
+      };
+      this.landmarkBannerTimer = 4.2;
+      this.audio.wonder();
+    } else if (!name && this.currentWonder) {
+      this.currentWonder = null;
+      this.landmarkBannerTimer = 0;
+    }
     if (this.landmarkBannerTimer > 0) this.landmarkBannerTimer -= dt;
 
     // 5. Update ambient & living valley animations
@@ -1277,6 +1343,7 @@ export class PaintedValleyEngine {
       this.traveler.mode === 'bike',
       this.traveler.speed,
       this.traveler.mode === 'foot' && this.traveler.speed > 0.35,
+      waterfallDistance, this.env.daylight, this.env.season === 'winter',
     );
 
     // 7. Periodic autosave
@@ -1629,7 +1696,7 @@ export class PaintedValleyEngine {
     this.fpsAccum += frameTime;
     this.fpsFrames += 1;
     this.hudTimer += rawDt;
-    const bannerVisible = this.landmarkBannerTimer > 0 && this.currentLandmarkId !== null;
+    const bannerVisible = this.landmarkBannerTimer > 0 && !!(this.currentLandmarkId || this.currentWonder);
     const nearSeat = this.traveler.mode === 'foot' && this.findNearestSeat(2.9) !== null;
     const nearBike =
       this.traveler.mode === 'foot' &&
@@ -1671,9 +1738,9 @@ export class PaintedValleyEngine {
       contextPrompt = 'B · Ride bicycle';
     }
 
-    const lm = this.currentLandmarkId
+    const lm = this.currentWonder ?? (this.currentLandmarkId
       ? this.world.landmarkList.find((l) => l.id === this.currentLandmarkId) ?? null
-      : null;
+      : null);
 
     // Compass heading (0=North/-Z, 90=East/+X)
     const camDirX = -Math.sin(this.camYaw);

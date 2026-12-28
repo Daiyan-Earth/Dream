@@ -1,0 +1,49 @@
+import * as T from 'three';
+import type { Season, QualityPreset, WorldSpec } from '../types';
+import type { PaintUniforms } from '../paint/shaders';
+import { dreamMaterial, seasons } from './paint';
+import { gardens, type Patch } from './gardens';
+import { skylands } from './skylands';
+import { fauna } from './fauna';
+import { atmosphere } from './atmosphere';
+
+export function dreamRealm(group: T.Group, w: WorldSpec, u: PaintUniforms, grain: T.Texture) {
+  const mat = dreamMaterial(u, grain);
+  const patches: { m: T.Mesh; range: number }[] = [];
+  const add: Patch = (p, name, range = Infinity) => {
+    const m = new T.Mesh(p.finish(), mat);
+    m.name = 'dream/' + name;
+    patches.push({ m, range });
+    group.add(m);
+  };
+  gardens(w, add);
+  skylands(w, add);
+  const life = fauna(group, w, u, mat),
+    air = atmosphere(group, w, u);
+  let factor = 1;
+  return {
+    season(s: Season) {
+      mat.uniforms.season.value = seasons[s];
+    },
+    quality(q: QualityPreset) {
+      factor = q === 'low' ? 0.69 : q === 'high' ? 1.32 : 1;
+      air.quality(q);
+    },
+    update(eye: T.Vector3) {
+      for (const { m, range } of patches) {
+        const b = m.geometry.boundingSphere!;
+        m.visible = b.center.distanceToSquared(eye) < (range * factor + b.radius) ** 2;
+      }
+      life.update(eye, factor);
+    },
+    dispose() {
+      life.dispose();
+      air.dispose();
+      for (const { m } of patches) {
+        group.remove(m);
+        m.geometry.dispose();
+      }
+      mat.dispose();
+    },
+  };
+}

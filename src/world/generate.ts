@@ -1,3 +1,4 @@
+import { layoutDream } from '../dream/layout';
 import { createClearanceIndex } from './clearance';
 import {
   BridgeSpec,
@@ -1654,7 +1655,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   buildings.forEach((b) => hashInputs.push(b.x, b.y, b.z, b.yaw));
   const layoutHash = quantizeHash(hashInputs);
 
-  return {
+  const base = {
     generatorVersion: GENERATOR_VERSION,
     seed,
     size: WORLD_SIZE,
@@ -1687,6 +1688,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     isWalkableWater,
     layoutHash,
   };
+  return { ...base, dream: layoutDream(base) };
 }
 
 export function validateWorld(world: WorldSpec): ValidationReport {

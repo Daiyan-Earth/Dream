@@ -13,6 +13,7 @@ export class ValleyAudio {
   private riverGain: GainNode | null = null;
   private tireGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
+  private cascade: GainNode | null = null;
   private started = false;
   private stepAccum = 0;
 
@@ -74,6 +75,13 @@ export class ValleyAudio {
       riverSrc.connect(riverFilter);
       riverFilter.connect(this.riverGain);
       this.riverGain.connect(this.ambGain);
+      const spray = ctx.createBiquadFilter();
+      spray.type = 'bandpass';
+      spray.frequency.value = 1850;
+      spray.Q.value = 0.58;
+      this.cascade = ctx.createGain();
+      this.cascade.gain.value = 0;
+      riverSrc.connect(spray).connect(this.cascade).connect(this.ambGain);
       riverSrc.start();
 
       // Bicycle tire rolling hum
@@ -114,17 +122,21 @@ export class ValleyAudio {
     onBike: boolean,
     speed: number,
     onFootMoving: boolean,
+    falls = Infinity,
+    daylight = 1,
+    winter = false,
   ) {
     if (!this.started || !this.ctx || !this.windGain || !this.riverGain || !this.tireGain || !this.windFilter) {
       return;
     }
     const now = this.ctx.currentTime;
+    this.cascade?.gain.setTargetAtTime(0.19 * Math.max(0, 1 - falls / 43) ** 2, now, 0.28);
     const riverProx = Math.max(0, 1 - Math.max(0, riverDistEdge) / 48);
     this.riverGain.gain.setTargetAtTime(riverProx * riverProx * 0.24, now, 0.15);
 
     const wTarget = 0.04 + Math.min(0.16, windStrength * 0.09);
     this.windGain.gain.setTargetAtTime(wTarget, now, 0.25);
-    this.windFilter.frequency.setTargetAtTime(240 + windStrength * 180, now, 0.25);
+    this.windFilter.frequency.setTargetAtTime(210 + windStrength * 180 + daylight * 48 + (winter ? 165 : 0), now, 0.25);
 
     const tireTarget = onBike ? Math.min(0.16, (speed / 10) * 0.14) : 0;
     this.tireGain.gain.setTargetAtTime(tireTarget, now, 0.12);
@@ -137,6 +149,24 @@ export class ValleyAudio {
       }
     } else {
       this.stepAccum = 0.4;
+    }
+  }
+
+  // A single inharmonic glass resonance on entering a hidden garden.
+  wonder() {
+    if (!this.ctx || !this.ambGain || this.ctx.state !== 'running') return;
+    const ctx = this.ctx,
+      t = ctx.currentTime;
+    for (const f of [670, 1583, 2651]) {
+      const resonator = ctx.createOscillator(),
+        env = ctx.createGain();
+      resonator.frequency.value = f;
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime((0.065 * 670) / f, t + 0.023);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+      resonator.connect(env).connect(this.ambGain);
+      resonator.start(t);
+      resonator.stop(t + 2.3);
     }
   }
 

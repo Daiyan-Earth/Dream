@@ -195,6 +195,7 @@ export interface RiverSample {
 }
 
 export interface WorldSpec {
+  dream: import('./dream/layout').DreamLayout;
   generatorVersion: number;
   seed: number;
   size: number;
@@ -354,7 +355,7 @@ export interface ShareParams {
 }
 
 export interface CameraPreset {
-  id: 'OakOpening' | 'BridgeDeck' | 'MarketCorner' | 'OrchardSteps' | 'ForestFloor' | 'RidgeNight';
+  id: 'OakOpening' | 'BridgeDeck' | 'MarketCorner' | 'OrchardSteps' | 'ForestFloor' | 'RidgeNight' | 'Moonfall' | 'StarGrove' | 'SkyVillage' | 'DreamGate';
   label: string;
   position: Vec3;
   target: Vec3;
