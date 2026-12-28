@@ -117,7 +117,9 @@ vec3 applyPainterlyLight(
 
   // Distance fog applied AFTER shading
   float camDist = length(cameraPosition - worldPos);
-  float fogF = 1.0 - exp(-pow(camDist * fogDensity, 1.55));
+  // Cool air pools lower in the valley. Keep the immediate foreground crisp.
+  float air = smoothstep(18.0, 170.0, camDist) * (1.0 - smoothstep(8.0, 70.0, worldPos.y));
+  float fogF = 1.0 - exp(-pow(camDist * fogDensity, 1.55) - 0.095 * air);
   col = mix(col, fogColor, clamp(fogF, 0.0, 0.96));
   return col;
 }
@@ -131,6 +133,7 @@ export function createPaintedTerrainMaterial(
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
+      uLeafLoss: u.uLeafLoss,
       uSquare: { value: new THREE.Vector2() },
       uLayers: { value: layers },
       uPigment: { value: pigment },
@@ -174,6 +177,7 @@ export function createPaintedTerrainMaterial(
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform float uLeafLoss;
       uniform vec2 uSquare;
       uniform sampler2D uLayers;
       uniform sampler2D uPigment;
@@ -234,7 +238,7 @@ export function createPaintedTerrainMaterial(
         vec3 ground = mix(grassCol, rockCol, rockMask);
 
         // Soft feathered road verge (subtle base tint; primary crisp ribbon sits flush above on road mesh!)
-        float roadNoise = (bNear.r - 0.5) * 0.22 + (bMid.g - 0.5) * 0.16;
+        float roadNoise = (bNear.r - 0.5) * 0.46 + (bMid.g - 0.5) * 0.30;
         vec2 mapUV = vWorldPos.xz / 768.0 + 0.5;
         vec3 layers = texture2D(uLayers, mapUV).rgb;
         float roadF = smoothstep(0.08,0.89,layers.r + roadNoise);
@@ -242,15 +246,27 @@ export function createPaintedTerrainMaterial(
         vec3 fleck = texture2D(uPigment, mat2(0.86,0.51,-0.51,0.86)*p*0.105).rgb;
         vec3 wide = texture2D(uPigment, p*vec2(0.028,0.05)).rgb;
         vec3 stroke = mix(fleck,wide,0.36 + 0.46*detailFade);
-        float projectedShade = texture2D(uLayers, mapUV + uSunDir.xz * 0.0065).g;
-        float shade = clamp(0.38*layers.g+projectedShade*(0.61+0.36*stroke.r),0.0,1.0);
+        float projectedShade = texture2D(uLayers, mapUV + uSunDir.xz * (0.005 / max(0.50, uSunDir.y))).g;
+        float shade = clamp(0.45*layers.g+projectedShade*(0.78+0.35*stroke.r),0.0,1.0);
         float tracks = layers.b;
         vec3 roadCol = mix(uRoadMid, uRoadTrack, tracks * (0.6 + (brush.r - 0.5) * 0.32));
-        roadCol *= 0.84 + brush.g * 0.26;
+        // Clay scuffs, tiny gravel flecks and broken wheel ruts.
+        float grit = smoothstep(0.63, 0.8, fleck.g) * (1.0 - detailFade);
+        roadCol *= 0.68 + brush.g * 0.39 + grit * 0.28;
+        roadCol = mix(roadCol, uRoadTrack * 0.75, tracks * smoothstep(0.32, 0.68, wide.b) * 0.51);
         // Darken soft mossy grass shoulder right next to the path edge
         float verge = smoothstep(0.05, 0.35, roadF) * (1.0 - smoothstep(0.45, 0.85, roadF));
         ground = mix(ground, grassCol * 0.82, verge * 0.35);
         ground = mix(ground, roadCol, roadF * 0.92);
+
+        // The pigment tile supplies broken strokes for drifts of fallen leaves.
+        // Restrict the effect to deciduous litter, fading it over wheel tracks.
+        float fall = smoothstep(0.07, 0.14, uLeafLoss) * (1.0 - uSnowFactor);
+        float drift = fall * smoothstep(0.12, 0.52, vMask.z) * (1.0 - roadF * 0.72);
+        float leaves = smoothstep(0.54, 0.76, fleck.r + (wide.b - 0.5) * 0.48);
+        vec3 litter = mix(vec3(0.44, 0.066, 0.017), vec3(0.96, 0.59, 0.055), fleck.b);
+        ground = mix(ground, litter, leaves * drift * (1.0 - detailFade));
+        ground *= 1.0 - drift * (0.39 - wide.r * 0.26);
 
         // Tight moist riverbank gravel & dark mossy pebbles strictly along actual shoreline
         float bankMask = smoothstep(0.08, 0.85, vShore + (brush.r - 0.5) * 0.18) * (1.0 - roadF * 0.65);
@@ -276,9 +292,10 @@ export function createPaintedTerrainMaterial(
         ground = mix(ground, snowCol, clamp(snowAmt, 0.0, 0.94));
 
         // Pigment and bristle edges stay on the same patch at any viewing angle.
-        ground *= 0.97 + (stroke.r-0.5)*0.65 + (stroke.g-0.5)*0.18 + (brush.r-0.5)*0.21;
+        ground *= 0.91 + (stroke.r-0.5)*0.91 + (stroke.g-0.5)*0.30 + (brush.r-0.5)*0.37;
+        ground *= mix(vec3(0.67,0.83,1.09), vec3(1.13,1.06,0.84), smoothstep(0.29,0.68,wide.b));
         ground *= mix(vec3(0.89,0.95,1.14), vec3(1.13,1.04,0.83),stroke.b);
-        ground *= mix(vec3(1.0),vec3(0.31,0.42,0.67),shade);
+        ground *= mix(vec3(1.0),vec3(0.22,0.35,0.62),shade);
         ground = mix(ground,ground * vec3(0.78,0.92,1.18),snowAmt);
 
         vec3 finalCol = applyPainterlyLight(
@@ -441,7 +458,8 @@ export function createPaintedSolidMaterial(opts: SolidPaintOptions): THREE.Shade
           albedo *= vIColor;
         #endif
 
-        albedo *= 0.87 + brush.r * 0.26;
+        albedo *= 0.75 + brush.r * 0.47;
+        albedo *= mix(vec3(0.89, 0.95, 1.12), vec3(1.15, 1.04, 0.90), brush.b);
         albedo += (brush.g - 0.5) * 0.04;
 
         if (uSnowCap > 0.5 && uSnowFactor > 0.01) {
@@ -505,6 +523,7 @@ export function createFoliageStrokeMaterial(
     vertexShader: /* glsl */ `
       attribute float aSeasonOffset;
       attribute float aKind;
+      attribute vec3 aCrownNormal;
 
       uniform float uTime;
       uniform vec2 uWindDir;
@@ -550,9 +569,9 @@ export function createFoliageStrokeMaterial(
         vec4 instPos = instanceMatrix * vec4(pos, 1.0);
         vec4 wp = modelMatrix * instPos;
         vWorldPos = wp.xyz;
-        // Soft upward-biased spherical-like crown normal so canopies look lush & volumetric
-        vec3 rawN = mat3(modelMatrix) * mat3(instanceMatrix) * normal;
-        vNormal = normalize(mix(rawN, vec3(0.0, 1.0, 0.0), 0.35 + uv.y * 0.25));
+        // Light the volume of the crown, independently of card orientation.
+        vec3 relief = normalize(mat3(instanceMatrix) * normal);
+        vNormal = normalize(normalize(aCrownNormal) + relief * 0.18 + vec3(0.0, uv.y - 0.4, 0.0));
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -581,15 +600,14 @@ export function createFoliageStrokeMaterial(
 
       void main() {
         if (vAlive < 0.5) discard;
-        vec2 cellUV = (uCell + mix(vec2(0.08), vec2(0.92), vUv)) / vec2(3.0, 2.0);
+        vec2 cellUV = (uCell + mix(vec2(0.012), vec2(0.988), vUv)) / vec2(3.0, 2.0);
         vec3 brush = texture2D(uAtlas, cellUV).rgb;
-        if (brush.r < 0.34) discard;
+        if (brush.r < 0.39) discard;
 
-        float edge = min(min(vUv.x,1.0-vUv.x),min(vUv.y,1.0-vUv.y));
-        float grain = sin(54.0*vUv.x+9.0*vUv.y+5.0*brush.b);
-        if(edge < 0.047+0.036*grain) discard;
-        // Subtle dark base to warm sunlit tip across each painted leaf cluster
-        vec3 albedo = vColor * mix(0.76, 1.18, vUv.y) * (0.73 + brush.g * 0.47 + 0.07*grain);
+        float flecks = smoothstep(0.59, 0.83, brush.g);
+        vec3 albedo = vColor * mix(0.76, 1.09, vUv.y) * (0.61 + brush.g * 0.74);
+        albedo *= mix(vec3(0.78, 0.91, 1.13), vec3(1.21, 1.09, 0.96), flecks);
+        albedo += vColor * smoothstep(0.60, 0.87, brush.b) * 0.29;
         if (vKind > 0.5 && vKind < 1.5 && uSnowFactor > 0.05) {
           float sMix = uSnowFactor * smoothstep(0.32, 0.85, vUv.y + brush.b * 0.25);
           albedo = mix(albedo, vec3(0.84, 0.91, 0.96), clamp(sMix * 0.88, 0.0, 0.9));
@@ -730,8 +748,8 @@ export function createGrassStrokeMaterial(
         // Grounded dark roots transitioning into sunlit wind-swept tips
         vec3 albedo = mix(vColor * 0.48, vColor * (1.2 + vGust * 0.26), smoothstep(0.0, 0.92, vUv.y));
         vec2 shadeUV = vWorldPos.xz/768.0 + 0.5;
-        float foliageShade = texture2D(uLayers,shadeUV + uSunDir.xz*0.0065).g;
-        albedo *= mix(vec3(1.0),vec3(0.35,0.5,0.72),foliageShade);
+        float foliageShade = texture2D(uLayers,shadeUV + uSunDir.xz * (0.005 / max(0.50, uSunDir.y))).g;
+        albedo *= mix(vec3(1.0),vec3(0.23,0.38,0.65),foliageShade);
         albedo *= 0.64+0.66*brush.g;
         if (uSnowFactor > 0.1) {
           albedo = mix(albedo, vec3(0.86, 0.91, 0.96), uSnowFactor * smoothstep(0.42, 0.92, vUv.y) * 0.85);
@@ -1133,6 +1151,14 @@ export function createSkyAuroraMaterial(
         return fract(p.x * p.y);
       }
 
+      float cloudField(vec2 p) {
+        vec2 cell = floor(p);
+        vec2 u = fract(p);
+        u = u * u * (3.0 - 2.0 * u);
+        return mix(mix(hash21(cell), hash21(cell + vec2(1,0)), u.x),
+                   mix(hash21(cell + vec2(0,1)), hash21(cell + vec2(1,1)), u.x), u.y);
+      }
+
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
@@ -1147,13 +1173,19 @@ export function createSkyAuroraMaterial(
         vec2 cUV2 = d.xz / (h + 0.38) * 0.92 - vec2(uTime * 0.0032, -uTime * 0.0041);
         vec3 cloud1 = texture2D(uBrushTex, cUV1).rgb;
         vec3 cloud2 = texture2D(uBrushTex, cUV2).rgb;
-        float cloudNoise = (cloud1.r * 0.58 + cloud1.g * 0.22) * 0.65 + (cloud2.r * 0.62 + cloud2.g * 0.38) * 0.35;
-        float banks = 0.085*sin(cUV1.x*14.0+cUV1.y*6.0) + 0.043*sin(cUV2.y*21.0);
-        float cloudMask = smoothstep(0.36,0.59,cloudNoise+banks)*smoothstep(0.015,0.23,h);
-        sky = mix(sky,uSkyZenith,0.25*uDaylight*smoothstep(0.0,0.22,h));
-        vec3 cloudColor = mix(uSkyHorizon * 1.15, uSunColor, 0.26 + 0.38 * max(0.0, dot(d, normalize(uSunDir))));
-        cloudColor *= 0.78+0.4*cloud2.b+0.12*smoothstep(0.4,0.51,cloudNoise);
-        sky = mix(sky, cloudColor, cloudMask * (0.24 + uDaylight * 0.53));
+        // Three scales of billows, with broken pigment at the upper edges.
+        vec2 q = d.xz / (h + 0.26) * 1.94 + vec2(0.013, 0.004) * uTime;
+        float mass = cloudField(q) * 0.62 + cloudField(q * 2.29 + 1.81) * 0.26
+                   + cloudField(q * 5.63) * 0.12;
+        float paint = 0.12 * (cloud1.g - 0.5) + 0.09 * (cloud2.b - 0.5);
+        float bank = smoothstep(0.432, 0.56, mass + paint) * smoothstep(0.0, 0.125, h);
+        float crest = smoothstep(0.49, 0.77, mass + 0.19 * h + paint
+                       + (cloud2.r - 0.5) * 0.25);
+        sky = mix(sky, uSkyZenith, 0.68 * uDaylight * smoothstep(0.0, 0.28, h));
+        vec3 cloudShadow = mix(uSkyHorizon * vec3(0.61,0.74,0.95), uSkyZenith, 0.16);
+        vec3 bright = mix(uSkyHorizon, uSunColor, 0.62) * (1.08 + 0.22 * cloud2.r);
+        vec3 cloudColor = mix(cloudShadow, bright, crest);
+        sky = mix(sky, cloudColor, bank * (0.08 + uDaylight * 0.85));
 
         // Sun glow halo & crisp painted disk
         vec3 sunN = normalize(uSunDir);
@@ -1162,7 +1194,7 @@ export function createSkyAuroraMaterial(
         sky += uSunColor * sunHalo * (0.22 + uDaylight * 0.95);
 
         // Night sky: soft painted moon, subtle Milky Way arch & crisp twinkling stars over full upper dome
-        float nightMask = smoothstep(0.36, 0.02, uDaylight);
+        float nightMask = 1.0 - smoothstep(0.02, 0.36, uDaylight);
         if (nightMask > 0.01 && h > 0.02) {
           // Subtle diagonal Milky Way wash overhead
           float mwBand = exp(-pow((d.x * 0.68 + d.z * 0.52 - d.y * 0.14) * 2.8, 2.0));
@@ -1182,7 +1214,7 @@ export function createSkyAuroraMaterial(
           vec2 sg = floor(stCoord);
           vec2 sf = fract(stCoord) - 0.5;
           float rnd = hash21(sg);
-          float star = smoothstep(0.991, 0.999, rnd) * smoothstep(0.34, 0.04, length(sf));
+          float star = smoothstep(0.991, 0.999, rnd) * (1.0 - smoothstep(0.04, 0.34, length(sf)));
           float twinkle = 0.7 + 0.3 * sin(uTime * 2.2 + sg.x * 7.3 + sg.y * 5.1);
           vec3 starCol = mix(vec3(0.82, 0.9, 1.0), vec3(1.0, 0.94, 0.8), fract(rnd * 17.3));
           sky += starCol * star * twinkle * nightMask * 1.8 * smoothstep(0.04, 0.22, h);

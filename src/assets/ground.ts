@@ -28,13 +28,33 @@ export function groundLayers(world: WorldSpec) {
       for (const d of [-1,1]) line(d*road.width*0.23,0.42,'#0000ce');
     }
   }
+  // Feather the base of each structure in the same green channel as
+  // canopy shade. The shader samples it both locally and toward the sun.
+  for (const b of world.buildings) {
+    if (b.kind === 'jetty') continue;
+    ctx.save();
+    ctx.translate(b.x, b.z);
+    ctx.rotate(-b.yaw);
+    ctx.fillStyle = '#003900';
+    for (const pad of [0.2, 0.5, 0.85, 1.25]) {
+      if (b.kind === 'windmill' || b.kind === 'fountain') {
+        ctx.beginPath();
+        ctx.arc(0, 0, b.width / 2 + pad, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(-b.width / 2 - pad, -b.depth / 2 - pad,
+          b.width + 2 * pad, b.depth + 2 * pad + (b.hasStall ? 1.8 : 0));
+      }
+    }
+    ctx.restore();
+  }
   const rand = createStream(1,world.seed,'canopy shade');
   for (const tree of world.trees) {
     const r = tree.crownRadius;
     for (let i=0;i<42;i++) {
-      const x = tree.x + rand.range(-1,1)*r;
+      const x = tree.x + (tree.kind === 'hero_oak' ? 2.6 : 0) + rand.range(-1,1)*r;
       const z = tree.z + rand.range(-0.8,0.8)*r;
-      ctx.fillStyle = '#003400';
+      ctx.fillStyle = '#005100';
       ctx.beginPath();
       ctx.ellipse(x,z,r*rand.range(0.18,0.6),r*rand.range(0.1,0.32),-0.46,0,Math.PI*2);
       ctx.fill();

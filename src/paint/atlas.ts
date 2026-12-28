@@ -105,32 +105,30 @@ function drawLeafDab(
   const rng = createStream(1, seed, 'leaf_dab');
   const cx = x + w * 0.5;
   const cy = y + h * 0.5;
-  // Lush fuller Ghibli-style overlapping scalloped leaf cloud silhouette
-  for (let i = 0; i < 126; i++) {
-    const a2 = rng.range(0, Math.PI * 2);
-    const rad = Math.sqrt(rng.next()) * w * 0.39;
-    const ox = cx + Math.cos(a2) * rad;
-    const oy = cy + Math.sin(a2) * rad * 0.84;
-    const ang = a2 * 0.35 + rng.range(-0.6, 0.6);
-    const rx = w * rng.range(0.045, 0.127);
-    const ry = h * rng.range(0.024, 0.080);
+  // A dark mass under the foliage keeps distant mip levels solid. Smaller
+  // broken marks along its edge give the silhouette a dry-brush fringe.
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (let i = 0; i < 320; i++) {
+    const angle = rng.range(0, 2 * Math.PI);
+    const r = Math.sqrt(rng.next()) * (0.385 + 0.034 * Math.sin(angle * 5));
+    const rim = i >= 75;
+    const width = w * (rim ? rng.range(0.023, 0.08) : 0.104);
+    const height = width * rng.range(0.32, 0.67);
+    const tone = Math.round(rng.range(42, 197) + 40 * (0.5 - Math.sin(angle) * r));
     ctx.save();
-    ctx.translate(ox, oy);
-    ctx.rotate(ang);
-    const cov = Math.round(rng.range(210, 255));
-    const strk = Math.round(rng.range(24, 255));
-    const rel = Math.round(100 + (1 - (oy - y) / h) * 140 + rng.range(-20, 20));
-    ctx.fillStyle = `rgb(${cov}, ${strk}, ${Math.min(255, Math.max(0, rel))})`;
+    ctx.translate(Math.cos(angle) * r * w, Math.sin(angle) * r * h * 0.9);
+    ctx.rotate(rng.range(-0.66, 0.35) + Math.cos(angle) * 0.42);
+    ctx.fillStyle = 'rgb(244,' + tone + ',104)';
     ctx.beginPath();
-    ctx.moveTo(-rx, 0);
-    ctx.quadraticCurveTo(0, -ry * 1.45, rx, 0);
-    ctx.quadraticCurveTo(0, ry * 1.45, -rx, 0);
-    ctx.closePath();
+    ctx.ellipse(0, 0, width, height, 0, 0, 2 * Math.PI);
     ctx.fill();
-    ctx.fillStyle = 'rgb(240,222,244)';
-    ctx.fillRect(-rx*0.58,-ry*0.38,rx*1.14,1.6);
+    ctx.fillStyle = 'rgb(255,' + Math.min(255, tone + 41) + ',233)';
+    ctx.fillRect(-width * 0.68, -height * 0.65, width * 1.45, 1.35);
+    ctx.fillRect(-width * 0.41, -height * 0.21, width * 1.52, 0.78);
     ctx.restore();
   }
+  ctx.restore();
 }
 
 function drawGrassCluster(

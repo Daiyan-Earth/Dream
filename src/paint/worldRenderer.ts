@@ -968,17 +968,32 @@ export function buildWorldVisuals(
       door.position.set(0, 1.35, 4.15);
       bg.add(door);
 
-      for (const wy of [6.8, 10.6]) {
-        const win = new THREE.Mesh(track(new THREE.BoxGeometry(0.95, 1.25, 0.32)), windowGlowMat);
-        win.position.set(0, wy, 3.25 - (wy - 6.8) * 0.14);
-        bg.add(win);
+      // Set the panes on the octagonal faces, clear of the spinning sails.
+      const frame = track(new THREE.BoxGeometry(1.12, 1.64, 0.17));
+      const glass = track(new THREE.BoxGeometry(0.82, 1.29, 0.11));
+      const sash = track(new THREE.BoxGeometry(0.88, 0.095, 0.08));
+      for (const wy of [7.95, 11.6]) {
+        const radius = (3.85 - 1.2 * (wy - 2) / (b.height - 2)) * Math.cos(Math.PI / 8);
+        for (let i = 0; i < 8; i += 2) {
+          const pane = new THREE.Group();
+          pane.rotation.y = (i + 0.5) * Math.PI / 4;
+          const border = new THREE.Mesh(frame, darkWoodMat);
+          border.position.set(0, wy, radius + 0.04);
+          const window = new THREE.Mesh(glass, windowGlowMat);
+          window.position.set(0, wy, radius + 0.15);
+          const bar = new THREE.Mesh(sash, woodMat);
+          bar.position.set(0, wy, radius + 0.22);
+          pane.add(border, window, bar);
+          bg.add(pane);
+        }
       }
 
       // Rotating sails hub facing slightly toward Lantern Oak opening view!
       const sailsPivot = new THREE.Group();
-      sailsPivot.position.set(0, b.height - 1.5, 3.0);
-      const hub = new THREE.Mesh(track(new THREE.CylinderGeometry(0.55, 0.55, 1.2, 8)), darkWoodMat);
+      sailsPivot.position.set(0, b.height - 1.5, 4.62);
+      const hub = new THREE.Mesh(track(new THREE.CylinderGeometry(0.55, 0.55, 2.65, 8)), darkWoodMat);
       hub.rotation.x = Math.PI / 2;
+      hub.position.z = -0.85;
       sailsPivot.add(hub);
 
       const sailClothMat = getSolidMat('sail_cloth', 0xebe0c8, 0.6, { doubleSide: true, snowCap: false });
@@ -1017,7 +1032,19 @@ export function buildWorldVisuals(
         getSolidMat('fountain_water', 0x6298a4, 0.6, { snowCap: false }),
       );
       waterDisk.rotation.x = -Math.PI / 2;
-      waterDisk.position.y = 0.72;
+      waterDisk.position.y = 0.813;
+      const rim = new THREE.Mesh(track(new THREE.TorusGeometry(1.76, 0.17, 6, 16)), darkStoneMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.82;
+      bg.add(rim);
+      const rimStone = track(new THREE.BoxGeometry(0.36, 0.2, 0.68));
+      for (let j = 0; j < 16; j++) {
+        const angle = j * Math.PI / 8;
+        const block = new THREE.Mesh(rimStone, stoneMat);
+        block.rotation.y = -angle;
+        block.position.set(Math.cos(angle) * 1.8, 0.95, Math.sin(angle) * 1.8);
+        bg.add(block);
+      }
       bg.add(waterDisk);
       const ped = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32, 0.45, 1.5, 8)), darkStoneMat);
       ped.position.y = 1.1;
@@ -1182,21 +1209,27 @@ export function buildWorldVisuals(
     if (b.hasStall) {
       const awnColor = b.kind === 'bakery' ? 0xb55336 : b.variant % 2 === 0 ? 0xd99b3c : 0x3b6e78;
       const awnMat = getSolidMat(`awn_${awnColor}`, awnColor, 0.7, { doubleSide: true });
-      const awning = new THREE.Mesh(track(new THREE.BoxGeometry(b.width * 0.96, 0.12, 2.2)), awnMat);
-      awning.position.set(0, 2.95, b.depth * 0.5 + 1.15);
-      awning.rotation.x = 0.26;
-      bg.add(awning);
+      // Follow the pitch with alternating strips and a hanging scalloped hem.
+      const stripe = b.width * 0.96 / 11;
+      const cloth = track(new THREE.BoxGeometry(stripe, 0.10, 2.2));
+      const hem = track(new THREE.CylinderGeometry(stripe * 0.5, stripe * 0.5, 0.06, 10));
+      for (let i = -5; i <= 5; i++) {
+        const mat = i % 2 ? awnMat : trim.plaster;
+        const panel = new THREE.Mesh(cloth, mat);
+        panel.position.set(i * stripe, 2.95, b.depth * 0.5 + 1.15);
+        panel.rotation.x = 0.26;
+        const edge = new THREE.Mesh(hem, mat);
+        edge.rotation.x = Math.PI / 2;
+        edge.position.set(i * stripe, 2.67, b.depth * 0.5 + 2.21);
+        edge.scale.z = 0.65;
+        bg.add(panel, edge);
+      }
       for (const px of [-b.width * 0.34, b.width * 0.34]) {
         const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 2.7, 0.14)), darkWoodMat);
         post.position.set(px, 1.4, b.depth * 0.5 + 2.05);
         bg.add(post);
       }
     }
-
-    // Small sign of use: stacked firewood
-    const logStack = new THREE.Mesh(track(new THREE.BoxGeometry(1.4, 0.78, 0.65)), barkMat);
-    logStack.position.set(-b.width * 0.5 - 0.55, 0.72, 0.5);
-    bg.add(logStack);
 
     // Wash line swaying in breeze!
     if (b.hasWashLine) {
@@ -1267,15 +1300,20 @@ export function buildWorldVisuals(
       const seatPlank = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 0.1, 0.56)), woodMat);
       seatPlank.position.y = 0.48;
       sg.add(seatPlank);
-      const back = new THREE.Mesh(track(new THREE.BoxGeometry(2.0, 0.46, 0.08)), woodMat);
-      back.position.set(0, 0.82, -0.25);
-      back.rotation.x = -0.15;
-      sg.add(back);
+      const slat = track(new THREE.BoxGeometry(2, 0.135, 0.08));
+      for (let i = 0; i < 3; i++) {
+        const back = new THREE.Mesh(slat, i === 1 ? darkWoodMat : woodMat);
+        back.position.set(0, 0.65 + i * 0.17, -0.22 - i * 0.025);
+        back.rotation.x = -0.15;
+        sg.add(back);
+      }
       const legGeo = track(new THREE.BoxGeometry(0.1, 0.52, 0.52));
       for (const lx of [-0.78, 0.78]) {
         const leg = new THREE.Mesh(legGeo, ironMat);
         leg.position.set(lx, 0.25, 0);
-        sg.add(leg);
+        const upright = new THREE.Mesh(track(new THREE.BoxGeometry(0.075, 0.62, 0.06)), ironMat);
+        upright.position.set(lx, 0.73, -0.31);
+        sg.add(leg, upright);
       }
     }
     staticGroup.add(sg);
@@ -1385,7 +1423,31 @@ export function buildWorldVisuals(
       new THREE.Vector3(3.1, 7.6, -1.2),
       new THREE.Vector3(4.9, 9.2, -1.8),
     ]);
-    hg.add(new THREE.Mesh(track(new THREE.TubeGeometry(trunkCurve, 18, 0.72, 9, false)), barkMat));
+    const trunk = track(new THREE.TubeGeometry(trunkCurve, 24, 1, 14, false));
+    // Flute the trunk along its length and taper the upper end into the crown.
+    const vertices = trunk.getAttribute('position');
+    for (let row = 0; row <= 24; row++) {
+      const u = row / 24;
+      const center = trunkCurve.getPointAt(u);
+      for (let j = 0; j <= 14; j++) {
+        const index = row * 15 + j;
+        const radius = (1.06 - 0.82 * u + 0.24 * Math.exp(-14 * u)) *
+          (1 + 0.09 * Math.sin(10 * Math.PI * j / 14 + u * 3));
+        const point = new THREE.Vector3().fromBufferAttribute(vertices, index).lerp(center, 1 - radius);
+        vertices.setXYZ(index, point.x, point.y, point.z);
+      }
+    }
+    trunk.computeVertexNormals();
+    hg.add(new THREE.Mesh(trunk, barkMat));
+    for (let i = 0; i < 9; i++) {
+      const a = i * Math.PI * 2 / 9;
+      const root = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.55 * Math.cos(a) + 0.16, 1.4, 0.55 * Math.sin(a)),
+        new THREE.Vector3(0.93 * Math.cos(a), 0.35, 0.93 * Math.sin(a)),
+        new THREE.Vector3(1.58 * Math.cos(a + 0.25), -0.27, 1.58 * Math.sin(a + 0.25)),
+      ]);
+      hg.add(new THREE.Mesh(track(new THREE.TubeGeometry(root, 6, 0.215, 6)), barkMat));
+    }
 
     // Primary reaching limbs
     const limbs: THREE.Vector3[][] = [
@@ -1396,7 +1458,15 @@ export function buildWorldVisuals(
     ];
     limbs.forEach((pts) => {
       const lc = new THREE.CatmullRomCurve3(pts);
-      hg.add(new THREE.Mesh(track(new THREE.TubeGeometry(lc, 10, 0.28, 6, false)), barkMat));
+      const branch = track(new THREE.TubeGeometry(lc, 10, 0.32, 6, false));
+      const points = branch.getAttribute('position');
+      for (let i = 0; i < points.count; i++) {
+        const t = Math.floor(i / 7) / 10;
+        const point = new THREE.Vector3().fromBufferAttribute(points, i).lerp(lc.getPointAt(t), t * 0.88);
+        points.setXYZ(i, point.x, point.y, point.z);
+      }
+      branch.computeVertexNormals();
+      hg.add(new THREE.Mesh(branch, barkMat));
     });
 
     // Hanging lantern on the overhanging bough framing the path!
@@ -1409,6 +1479,15 @@ export function buildWorldVisuals(
     const lHousing = new THREE.Mesh(track(new THREE.BoxGeometry(0.42, 0.56, 0.42)), lanternGlassMat);
     lHousing.position.set(lX, lY, lZ);
     hg.add(lHousing);
+    const lanternFrame = track(new THREE.BoxGeometry(0.04, 0.58, 0.04));
+    for (const dx of [-0.21, 0.21]) for (const dz of [-0.21, 0.21]) {
+      const stile = new THREE.Mesh(lanternFrame, ironMat);
+      stile.position.set(lX + dx, lY, lZ + dz);
+      hg.add(stile);
+    }
+    const base = new THREE.Mesh(track(new THREE.BoxGeometry(0.51, 0.075, 0.51)), ironMat);
+    base.position.set(lX, lY - 0.28, lZ);
+    hg.add(base);
     const lCap = new THREE.Mesh(track(new THREE.ConeGeometry(0.36, 0.24, 4)), ironMat);
     lCap.position.set(lX, lY + 0.36, lZ);
     lCap.rotation.y = Math.PI / 4;
@@ -1431,13 +1510,13 @@ export function buildWorldVisuals(
       for (let i = 0; i < 34; i++) {
         const th = hRng.range(0, Math.PI * 2);
         const ph = hRng.range(-0.6, 0.9);
-        const r = hRng.range(0.5, 2.8);
+        const r = hRng.range(0.25, 2.04);
         heroLeafData.push({
           x: heroOak.x + cc.x + Math.cos(th) * Math.cos(ph) * r,
           y: heroOak.y + cc.y + Math.sin(ph) * r * 0.72,
           z: heroOak.z + cc.z + Math.sin(th) * Math.cos(ph) * r,
           scale: hRng.range(1.15, 2.35),
-          isEdge: r > 1.75 || ph > 0.35,
+          isEdge: ph > 0.33 || (r > 1.65 && ph > 0),
           offset: hRng.next(),
         });
       }
@@ -1509,6 +1588,7 @@ export function buildWorldVisuals(
   const fRng = createStream(1, world.seed, 'foliage_dabs');
   const foliageRecords: FoliageInstanceRecord[] = [];
   const foliageMatrixData: number[] = [];
+  const crownNormals: number[] = [];
 
   const pushDab = (
     x: number,
@@ -1520,7 +1600,9 @@ export function buildWorldVisuals(
     colorSlot: 0 | 1 | 2 | 3,
     treeColorOffset: number,
     seasonOffset: number,
+    nx = 0, ny = 1, nz = 0,
   ) => {
+    crownNormals.push(nx, ny, nz);
     dummy.position.set(x, y, z);
     dummy.rotation.set(fRng.range(-0.55, 0.55), fRng.range(0, Math.PI * 2), fRng.range(-0.45, 0.45));
     dummy.scale.set(sx, sy, 1);
@@ -1533,7 +1615,8 @@ export function buildWorldVisuals(
 
   heroLeafData.forEach((d) => {
     const slot: 0 | 1 | 2 = d.isEdge ? 2 : d.offset > 0.45 ? 1 : 0;
-    pushDab(d.x, d.y, d.z, d.scale * 1.15, d.scale * 0.85, 0, slot, 0.65, d.offset);
+    pushDab(d.x, d.y, d.z, d.scale * 1.32, d.scale, 0, slot, 0.65, d.offset,
+      d.x - heroOak!.x - 3, d.y - heroOak!.y - 7, d.z - heroOak!.z + 1);
   });
 
   // Tiered whorled alpine spruce/pine needle boughs (Pure Nature 2 iconic silhouettes!)
@@ -1585,43 +1668,31 @@ export function buildWorldVisuals(
           );
         }
       }
-    } else if (t.kind === 'orchard') {
-      const dabs = 22;
-      for (let i = 0; i < dabs; i++) {
-        const th = fRng.range(0, Math.PI * 2);
-        const ph = fRng.range(-0.35, 0.85);
-        const r = fRng.range(0.15, t.crownRadius * 0.82);
-        const y = t.y + t.height * 0.66 + Math.sin(ph) * t.crownRadius * 0.45;
-        pushDab(
-          t.x + Math.cos(th) * r,
-          y,
-          t.z + Math.sin(th) * r,
-          fRng.range(2.2, 3.2) * t.scale,
-          fRng.range(1.7, 2.5) * t.scale,
-          2,
-          i > dabs * 0.62 ? 3 : ph > 0.25 ? 1 : 0,
-          t.colorOffset,
-          t.seasonOffset,
-        );
-      }
     } else {
-      // Full layered Ghibli-style volumetric canopy with deep shaded core & sunlit upper rim!
-      const dabs = 64;
+      // Follow the same forks as woodlandSkeleton, with a higher central tuft.
+      const orchard = t.kind === 'orchard';
+      const forks = t.kind === 'birch' ? 4 : 5 + Math.floor(t.colorOffset * 3);
+      const dabs = orchard ? 22 : 64;
       for (let i = 0; i < dabs; i++) {
-        const th = fRng.range(0, Math.PI * 2);
-        const ph = fRng.range(-0.48, 0.92);
-        const r = fRng.range(0.12, t.crownRadius * 0.92);
-        const slot: 0 | 1 | 2 = ph > 0.42 ? 2 : ph > -0.05 ? 1 : 0;
+        const fork = i % (forks + 2);
+        const top = fork >= forks;
+        const angle = t.yaw + fork * 2.4;
+        const reach = top ? 0.16 : 0.62;
+        const spread = fRng.range(0.06, 0.36);
+        const theta = fRng.range(0, Math.PI * 2);
+        const lift = fRng.range(-0.26, 0.31);
+        const x = Math.cos(angle + 0.22) * reach + Math.cos(theta) * spread;
+        const z = Math.sin(angle + 0.22) * reach + Math.sin(theta) * spread;
+        const height = top ? 0.84 : 0.69 + 0.065 * Math.cos(2 * angle);
+        const lit = lift + (top ? 0.15 : 0);
+        const slot = orchard && i % 3 === 0 ? 3 : lit > 0.19 ? 2 : lit > -0.06 ? 1 : 0;
         pushDab(
-          t.x + Math.cos(th) * Math.cos(ph) * r + t.leanX * t.height * 0.42,
-          t.y + t.height * 0.66 + Math.sin(ph) * t.crownRadius * 0.68,
-          t.z + Math.sin(th) * Math.cos(ph) * r + t.leanZ * t.height * 0.42,
-          fRng.range(1.2, 3.5) * t.scale,
-          fRng.range(0.82, 2.6) * t.scale,
-          0,
-          slot,
-          t.colorOffset,
-          t.seasonOffset,
+          t.x + x * t.crownRadius + t.leanX * t.height * height,
+          t.y + height * t.height + lift * t.crownRadius,
+          t.z + z * t.crownRadius + t.leanZ * t.height * height,
+          fRng.range(2.1, 3.8) * t.scale, fRng.range(1.45, 2.65) * t.scale,
+          orchard ? 2 : 0, slot, t.colorOffset, t.seasonOffset,
+          x, 0.32 + lit * 2.2, z,
         );
       }
     }
@@ -1681,6 +1752,7 @@ export function buildWorldVisuals(
     kindArr[i] = rec.kind;
   });
   foliageGeo.setAttribute('aSeasonOffset', new THREE.InstancedBufferAttribute(seasonOffsetArr, 1));
+  foliageGeo.setAttribute('aCrownNormal', new THREE.InstancedBufferAttribute(new Float32Array(crownNormals), 3));
   foliageGeo.setAttribute('aKind', new THREE.InstancedBufferAttribute(kindArr, 1));
 
   // CRITICAL: drawLeafDab is canvas top-right -> WebGL UV cell (2, 1) with flipY=true!
@@ -1730,7 +1802,7 @@ export function buildWorldVisuals(
       const y = world.terrainHeightAt(x, z);
       const proximityScale = openingGrassScale(x, z);
       const s = (isReed ? gRng.range(1.05, 1.65) : gRng.range(0.6, 1.38)) * proximityScale;
-      const sy = isReed ? s * 1.35 : s * gRng.range(0.30, 0.71);
+      const sy = isReed ? s * 1.35 : s * gRng.range(0.26, 0.62);
       dummy.position.set(x, y - 0.08, z);
       dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.14, 0.14));
       dummy.scale.set(s, sy, s);
@@ -1882,7 +1954,7 @@ export function buildWorldVisuals(
   // 14. TALL ALPINE LUPINE FLOWER SPIKES & ARCHED FOREST FERNS (Pure Nature 2 ground detail!)
   const lupineMatrixData: number[] = [];
   const lupineColors: number[] = [];
-  const lupinePalette = [0xf29bc8, 0xc996eb, 0x9b7be6, 0x7b92e8, 0xe8b0dc, 0xf2eae6];
+  const lupinePalette = [0xdd679d, 0xac6cd8, 0x8359ce, 0x536cc9, 0xe28bb8, 0xefe5cf];
   const lupineRng = createStream(1, world.seed, 'alpine_lupines');
   const addLupineDrift = (cx: number, cz: number, rad: number, clusters: number) => {
     for (let c = 0; c < clusters; c++) {
@@ -1898,7 +1970,7 @@ export function buildWorldVisuals(
         const lz = dz + lupineRng.range(-1.4, 1.4);
         if (inSquare(lx,lz) || world.roadInfoAt(lx, lz).factor > 0.25 || world.riverInfoAt(lx, lz).distToEdge < 0.6) continue;
         const ly = world.terrainHeightAt(lx, lz);
-        const sc = lupineRng.range(0.75, 1.45);
+        const sc = lupineRng.range(0.65, 1.22);
         dummy.position.set(lx, ly - 0.08, lz);
         dummy.rotation.set(lupineRng.range(-0.1, 0.1), lupineRng.range(0, 6.28), lupineRng.range(-0.1, 0.1));
         dummy.scale.set(sc, sc * lupineRng.range(0.88, 1.25), sc);
@@ -2001,11 +2073,12 @@ export function buildWorldVisuals(
       if (rec.kind === 1) {
         tempColor.copy(pal.spruceDark).lerp(pal.spruceLight, rec.colorSlot === 1 ? 0.85 : rec.treeColorOffset * 0.45);
       } else if (rec.kind === 2) {
-        tempColor.copy(rec.colorSlot === 3 ? pal.blossom : pal.leafA).lerp(pal.leafB, rec.treeColorOffset * 0.6);
+        tempColor.copy(rec.colorSlot === 3 ? pal.blossom : pal.leafA).lerp(pal.leafB, rec.treeColorOffset * 0.36);
+        if (season === 'spring' && rec.colorSlot !== 0) tempColor.lerp(pal.blossom, 0.78);
       } else {
         // Sculpted crown shading: cool deep interior (slot 0), midtone (slot 1), warm sunlit crown rim (slot 2)
         if (rec.colorSlot === 2) {
-          tempColor.copy(pal.leafC).multiplyScalar(1.06);
+          tempColor.copy(pal.leafC).lerp(pal.leafB, season === 'spring' && rec.treeColorOffset < 0.68 ? 0.94 : 0.22);
         } else if (rec.colorSlot === 1) {
           tempColor.copy(pal.leafA).lerp(pal.leafB, 0.72 + rec.treeColorOffset * 0.25);
         } else {
@@ -2013,7 +2086,8 @@ export function buildWorldVisuals(
         }
       }
       // Subtle per-stroke hue variation
-      tempColor.offsetHSL((rec.seasonOffset - 0.5) * 0.04, 0, (rec.treeColorOffset - 0.5) * 0.08);
+      if (season === 'autumn') tempColor.offsetHSL((rec.treeColorOffset - 0.56) * 0.095, 0.045, 0);
+      tempColor.offsetHSL((rec.seasonOffset - 0.5) * 0.035, 0, (rec.treeColorOffset - 0.5) * 0.07);
       foliageIm.setColorAt(i, tempColor);
     });
     if (foliageIm.instanceColor) foliageIm.instanceColor.needsUpdate = true;
