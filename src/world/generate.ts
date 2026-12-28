@@ -965,13 +965,13 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     const px = -b.dirZ;
     const pz = b.dirX;
     for (const side of [-1, 1]) {
-      const off = side * (b.halfWidth + 0.25);
+      const off = side * (b.halfWidth + 0.12);
       colliders.push({
         kind: 'box',
         x: b.x + px * off,
         z: b.z + pz * off,
         halfW: 0.22,
-        halfD: b.length * 0.5 + 0.6,
+        halfD: b.length * 0.5 + 1.8,
         yaw,
         label: `${b.id}_rail`,
       });
@@ -1255,15 +1255,6 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     makeSeat('seat_wood', 'Mossy Fallen Log', 'log', lmDefs.copper_wood.x + 6, lmDefs.copper_wood.z - 5, lmDefs.copper_wood.x - 18, lmDefs.copper_wood.z + 12, 3),
   ];
   // Seats and logs are solid where their footprint does not intrude into a traversable road corridor.
-  seats.forEach((seat) => {
-    const pad = seat.kind === 'log' ? 0.7 : 1.1;
-    if (!isClearOfRoads(seat.x, seat.z, pad)) return;
-    colliders.push(seat.kind === 'log'
-      ? { kind: 'circle', x: seat.x, z: seat.z, radius: 0.55, label: 'fallen_log' }
-      : { kind: 'box', x: seat.x, z: seat.z, halfW: 1.08, halfD: 0.36, yaw: seat.facingYaw, label: 'bench' });
-  });
-
-  // Fences & landmark fork cues (blue gate to water, ochre pennants to square, white cairns uphill).
   const fences: FenceSegment[] = [];
   const addFenceRun = (pts: Vec2[], kind: FenceSegment['kind']) => {
     for (let i = 0; i < pts.length - 1; i++) {
@@ -1285,13 +1276,13 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
         kind,
       });
       // Keep collision aligned with the rendered fence's local +Z axis.
-      const halfThickness = kind === 'stone_wall' ? 0.38 : kind === 'blue_gate' ? 0.2 : 0.16;
+      const halfThickness = kind === 'stone_wall' ? 0.325 : kind === 'blue_gate' ? 0.11 : 0.09;
       colliders.push({
         kind: 'box',
         x: midX,
         z: midZ,
         halfW: halfThickness,
-        halfD: length * 0.5 + 0.12,
+        halfD: length * 0.5 + (kind === 'stone_wall' ? 0 : halfThickness),
         yaw,
         label: `fence:${kind}`,
       });
@@ -1303,8 +1294,8 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     [
       { x: lmDefs.lantern_oak.x + 3.2, z: lmDefs.lantern_oak.z + 1.5 },
       { x: lmDefs.lantern_oak.x + 4.4, z: lmDefs.lantern_oak.z - 3.5 },
-      { x: lmDefs.lantern_oak.x + 5.6, z: lmDefs.lantern_oak.z - 8.5 },
-      { x: lmDefs.lantern_oak.x + 6.4, z: lmDefs.lantern_oak.z - 13.5 },
+      { x: lmDefs.lantern_oak.x + 6.6, z: lmDefs.lantern_oak.z - 8.5 },
+      { x: lmDefs.lantern_oak.x + 9.2, z: lmDefs.lantern_oak.z - 13.5 },
     ],
     'wood',
   );
@@ -1419,6 +1410,29 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   });
   colliders.push({ kind: 'circle', x: flankX, z: flankZ, radius: 0.65, label: 'tree' });
 
+  // Preserve scenic targets while finding a dry, unobstructed footprint and exit.
+  const fixtureFree = createClearanceIndex(colliders);
+  for (const [index, original] of seats.entries()) {
+    const { id, label, kind, viewTargetX: tx, viewTargetZ: tz } = original;
+    const lift = original.viewTargetY - surfaceHeightAt(tx, tz);
+    for (let n = 0; n < 1024; n++) {
+      const r = Math.sqrt(n) * 0.85;
+      const x = original.x + r * Math.cos(n * 2.4);
+      const z = original.z + r * Math.sin(n * 2.4);
+      if (!isClearOfRoads(x, z, 1.4) || !fixtureFree(x, z, 1.4) || !isWalkableWater(x, z)) continue;
+      const seat = makeSeat(id, label, kind, x, z, tx, tz, lift);
+      const { exitX, exitZ, approachX, approachZ } = seat;
+      if (!fixtureFree(exitX, exitZ, 0.6) || !isWalkableWater(exitX, exitZ) ||
+          !fixtureFree(approachX, approachZ, 0.6) || !isWalkableWater(approachX, approachZ) ||
+          Math.abs(seat.y - surfaceHeightAt(exitX, exitZ)) > 0.6) continue;
+      seats[index] = seat;
+      break;
+    }
+    const seat = seats[index];
+    colliders.push({ kind: 'box', x: seat.x, z: seat.z, yaw: seat.facingYaw,
+      halfW: kind === 'log' ? 1.2 : 1.08, halfD: 0.36, label: kind === 'log' ? 'fallen_log' : 'bench' });
+  }
+
   const isInOpeningSightline = (x: number, z: number): boolean => {
     // Keep narrow corridor from oak (0,150) to windmill (57,-87) free of trunk blockers!
     const ax = lmDefs.lantern_oak.x;
@@ -1510,7 +1524,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       lmDefs.northlight_ridge.x + Math.cos(a) * rad,
       lmDefs.northlight_ridge.z + Math.sin(a) * rad * 0.72,
       6.8,
-      i < 75,
+      true,
     );
   }
 
@@ -1581,6 +1595,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     const rx = rRng.range(-285, 285);
     const rz = rRng.range(-285, 250);
     if (!isClearOfRoads(rx, rz, 3.0)) continue;
+    if (seats.some(s => dist2D(rx, rz, s.x, s.z) < 4.5)) continue;
     if (!isClearOfBuildings(rx, rz, 3.5)) continue;
     if (riverInfoAt(rx, rz).distToEdge < 4.5) continue;
     rocks.push({
@@ -1746,16 +1761,16 @@ export function validateWorld(world: WorldSpec): ValidationReport {
       for (let j = 0; j <= steps; j++) {
         const t = j / Math.max(1, steps);
         const x = a.x + (b.x-a.x)*t, z = a.z + (b.z-a.z)*t;
-        if (!free(x,z)) {
+        if (!free(x,z, 0.89)) {
           const blocker = world.colliders.find((collider) => {
             const dx = x - collider.x, dz = z - collider.z;
-            if (collider.kind === 'circle') return Math.hypot(dx, dz) < (collider.radius ?? 0.5) + 0.45;
+            if (collider.kind === 'circle') return Math.hypot(dx, dz) < (collider.radius ?? 0.5) + 0.89;
             const cos = Math.cos(collider.yaw ?? 0), sin = Math.sin(collider.yaw ?? 0);
             const localX = cos * dx - sin * dz, localZ = sin * dx + cos * dz;
             const halfW = collider.halfW ?? 2, halfD = collider.halfD ?? 2;
             const closestX = Math.max(-halfW, Math.min(halfW, localX));
             const closestZ = Math.max(-halfD, Math.min(halfD, localZ));
-            return Math.hypot(localX - closestX, localZ - closestZ) < 0.45;
+            return Math.hypot(localX - closestX, localZ - closestZ) < 0.89;
           });
           issues.push(road.id + ' blocked by ' + (blocker?.label ?? 'an obstacle') + ' near ' + Math.round(a.dist) + ' m');
           blocked = true;

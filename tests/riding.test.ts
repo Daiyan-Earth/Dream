@@ -68,3 +68,16 @@ it.each(REGRESSION_SEEDS)('rides the opening route across Stonebow on seed %s', 
   expect(distance(path.at(-1)!)).toBeLessThanOrEqual(1.4);
   expect(r.traveler.mode).toBe('bike');
 });
+
+it('lets a bike travel parallel to a close rail but stops a wheel turning into it', () => {
+  const r = ride();
+  const { x, z } = r.bike;
+  r.obstacleFree = createClearanceIndex([
+    { kind: 'box', x: x + 0.76, z, halfW: 0.09, halfD: 4, yaw: 0, label: 'rail' },
+  ]);
+  expect(r.bikeClear(x, z, 0)).toBe(true);
+  expect(r.bikeClear(x, z, Math.PI / 2)).toBe(false);
+  const end = r.resolveMove(x, z, x + 3, z + 2, 0.48, 0);
+  expect(end.x).toBeLessThan(x + 0.2);
+  expect(end.z).toBeCloseTo(z + 2);
+});

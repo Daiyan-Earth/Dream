@@ -693,7 +693,7 @@ export function createGrassStrokeMaterial(
         pos.z += uWindDir.y * sway * uWindStrength * h;
         pos.y *= mix(0.85, 1.0, vFade) * (1.0-0.63*uSnowFactor);
 
-        vec4 wp = modelMatrix * instanceMatrix * vec4(pos * vFade, 1.0);
+        vec4 wp = modelMatrix * instanceMatrix * vec4(pos * vFade * mix(0.64, 1.0, smoothstep(2.0, 9.0, camDist)), 1.0);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -815,7 +815,7 @@ export function createWildflowerMaterial(
         float sway = sin(uTime * 1.9 + origin.x * 0.25 + origin.z * 0.19) * 0.1;
         pos.x += uWindDir.x * sway * uWindStrength * uv.y;
         pos.z += uWindDir.y * sway * uWindStrength * uv.y;
-        vec4 wp = modelMatrix * instanceMatrix * vec4(pos * vFade, 1.0);
+        vec4 wp = modelMatrix * instanceMatrix * vec4(pos * vFade * mix(0.64, 1.0, smoothstep(2.0, 9.0, camDist)), 1.0);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -1573,7 +1573,7 @@ export function createLupineMaterial(
           vBloomColor = vec3(0.84, 0.62, 0.92);
         #endif
         float sway = sin(uTime * 1.9 + origin.x * 0.23 + origin.z * 0.19) * 0.12 * uWindStrength * (uv.y * uv.y);
-        vec3 pos = position * vFade;
+        vec3 pos = position * vFade * mix(0.7, 1.0, smoothstep(2.0, 9.0, d));
         pos.x += uWindDir.x * sway;
         pos.z += uWindDir.y * sway;
         vec4 wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);
@@ -1676,7 +1676,7 @@ export function createFernMaterial(
           vColor = vec3(0.16, 0.48, 0.22);
         #endif
         float sway = sin(uTime * 1.6 + origin.x * 0.18 + origin.z * 0.22) * 0.09 * uWindStrength * (uv.y * uv.y);
-        vec3 pos = position * vFade;
+        vec3 pos = position * vFade * mix(0.7, 1.0, smoothstep(2.0, 9.0, d));
         pos.x += uWindDir.x * sway;
         pos.z += uWindDir.y * sway;
         vec4 wp = modelMatrix * instanceMatrix * vec4(pos, 1.0);

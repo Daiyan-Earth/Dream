@@ -56,7 +56,15 @@ describe('procedural valley generation', () => {
   it('passes headless validation across 100 consecutive seeds', { timeout: 30000 }, () => {
     for (let i = 0; i < 100; i++) {
       const seed = i * 97 + 13;
-      const report = validateWorld(generateWorld(seed));
+      const world = generateWorld(seed);
+      const free = createClearanceIndex(world.colliders);
+      expect(world.colliders.filter(c => c.label === 'terrace_wall')).toHaveLength(world.terraces.length);
+      for (const s of world.seats) {
+        expect(free(s.x, s.z, 0.1), s.id).toBe(false);
+        expect(free(s.exitX, s.exitZ, 0.48) && world.isWalkableWater(s.exitX, s.exitZ), s.id + seed).toBe(true);
+        expect(free(s.approachX, s.approachZ, 0.48)).toBe(true);
+      }
+      const report = validateWorld(world);
       expect(report.valid, `Seed ${seed} failed: ${report.issues.join(', ')}`).toBe(true);
     }
   });

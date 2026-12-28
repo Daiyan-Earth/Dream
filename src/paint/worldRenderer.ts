@@ -1302,7 +1302,7 @@ export function buildWorldVisuals(
       fg.add(wall);
     } else if (f.kind === 'blue_gate') {
       const postGeo = track(new THREE.BoxGeometry(0.22, 1.65, 0.22));
-      for (const pz of [-len * 0.48, len * 0.48]) {
+      for (const pz of [-len * 0.5, len * 0.5]) {
         const post = new THREE.Mesh(postGeo, blueGateMat);
         post.position.set(0, 0.8, pz);
         fg.add(post);
@@ -1315,7 +1315,7 @@ export function buildWorldVisuals(
       fg.add(bar2);
     } else {
       const postGeo = track(new THREE.BoxGeometry(0.18, 1.25, 0.18));
-      for (const pz of [-len * 0.48, len * 0.48]) {
+      for (const pz of [-len * 0.5, len * 0.5]) {
         const post = new THREE.Mesh(postGeo, darkWoodMat);
         post.position.set(0, 0.58, pz);
         fg.add(post);
@@ -1326,6 +1326,9 @@ export function buildWorldVisuals(
         fg.add(rail);
       }
     }
+    fg.updateMatrix();
+    fg.matrix.multiply(new THREE.Matrix4().makeShear(0, 0, 0, 0, 0, (f.y2 - f.y1) / len));
+    fg.matrixAutoUpdate = false;
     staticGroup.add(fg);
   });
 
@@ -1698,7 +1701,7 @@ export function buildWorldVisuals(
   const gRng = createStream(1, world.seed, 'grass_strokes');
   const targetGrass = 44000;
   // Keep nearby vegetation readable around the traveler while retaining full distant meadow density.
-  const nearTravelerGrassScale = (x: number, z: number) => {
+  const openingGrassScale = (x: number, z: number) => {
     const distance = Math.hypot(x - world.spawn.x, z - world.spawn.z);
     return 0.72 + Math.min(1, Math.max(0, (distance - 8) / 28)) * 0.28;
   };
@@ -1725,7 +1728,7 @@ export function buildWorldVisuals(
       if (inSquare(x,z) || world.roadInfoAt(x, z).factor > 0.25) continue;
       if (!isReed && world.riverInfoAt(x, z).distToEdge < 0.8) continue;
       const y = world.terrainHeightAt(x, z);
-      const proximityScale = nearTravelerGrassScale(x, z);
+      const proximityScale = openingGrassScale(x, z);
       const s = (isReed ? gRng.range(1.05, 1.65) : gRng.range(0.6, 1.38)) * proximityScale;
       const sy = isReed ? s * 1.35 : s * gRng.range(0.30, 0.71);
       dummy.position.set(x, y - 0.08, z);
@@ -1781,7 +1784,7 @@ export function buildWorldVisuals(
       const z = rs.z + pz * side * dist;
       if (world.roadInfoAt(x, z).factor > 0.3) continue;
       const y = world.terrainHeightAt(x, z);
-      const s = gRng.range(0.82, 1.38) * nearTravelerGrassScale(x, z);
+      const s = gRng.range(0.82, 1.38) * openingGrassScale(x, z);
       dummy.position.set(x, y - 0.08, z);
       dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.1, 0.1));
       dummy.scale.set(s, s * gRng.range(1.05, 1.48), s);
@@ -1799,7 +1802,7 @@ export function buildWorldVisuals(
     const ry = world.terrainHeightAt(rx, rz);
     dummy.position.set(rx, Math.max(ry, world.pond.waterY - 0.3), rz);
     dummy.rotation.set(0, gRng.range(0, Math.PI * 2), gRng.range(-0.1, 0.1));
-    const reedScale = nearTravelerGrassScale(rx, rz);
+    const reedScale = openingGrassScale(rx, rz);
     dummy.scale.set(1.0 * reedScale, gRng.range(1.35, 2.05) * reedScale, 1.0 * reedScale);
     dummy.updateMatrix();
     pushMatrix(grassMatrixData, dummy.matrix);
@@ -1807,9 +1810,9 @@ export function buildWorldVisuals(
   }
 
   // Ribbon Fields bright crop bands!
-  world.terraces.forEach((t, tIdx) => {
-    const slot = (tIdx % 3) as 0 | 1 | 2;
-    for (let i = 0; i < 160; i++) {
+  world.terraces.forEach((t) => {
+    const slot = t.cropKind === 'lavender' ? 2 : t.cropKind === 'blossom' ? 1 : 0;
+    for (let i = 0; i < Math.ceil(t.length * 5.2); i++) {
       const localX = gRng.range(-t.length * 0.45, t.length * 0.45);
       const localZ = gRng.range(1.4, 7.2);
       const cosY = Math.cos(t.yaw);
@@ -1835,7 +1838,7 @@ export function buildWorldVisuals(
     const z = gRng.range(-235, 215);
     if (inSquare(x,z) || world.roadInfoAt(x, z).factor > 0.25) continue;
     if (world.riverInfoAt(x, z).distToEdge < 0.85) continue;
-    const s = gRng.range(0.78, 1.42) * nearTravelerGrassScale(x, z);
+    const s = gRng.range(0.78, 1.42) * openingGrassScale(x, z);
     const sy = s * gRng.range(0.58, 0.96);
     const y = world.terrainHeightAt(x, z);
     dummy.position.set(x, y - 0.08, z);
