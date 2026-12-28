@@ -22,6 +22,7 @@ const shapes = {
   pillar: new T.CylinderGeometry(1, 1, 1, 10),
   tip: new T.ConeGeometry(1, 1, 6),
   shard: new T.OctahedronGeometry(),
+  roll: new T.TorusGeometry(1, 0.35, 5, 12),
   hoop: new T.TorusGeometry(1, 0.059, 5, 36),
   cap: new T.LatheGeometry(
     [

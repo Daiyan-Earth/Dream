@@ -27,6 +27,18 @@ The new modules live in `src/dream/`. The seeded layout reserves space for trees
 
 Run `npm run typecheck`, `VITE_BASE_PATH=/Dream/ npm run build` and `npm test -- --maxWorkers=1`. The tests in `tests/dream.test.ts` cover landmark placement, arch clearance, determinism, seasonal and quality changes and removing the scene. For manual review, ride from Lantern Oak to the bridge, try the four views, return to the traveler and approach an arch with ambience enabled.
 
+## Art iterations 10–12
+
+Use seed **2718** to compare **Menu → Views → Lantern Court** with **Market Corner**. The first looks toward the bakery at dusk and the second looks across the fountain toward the windmill. Visit **Bridge Deck** for river plants and **Forest Floor** for the woodland. Choose **Follow traveler** to resume the ride.
+
+| Iteration | Changes and checks |
+| --- | --- |
+| 10 | Balanced and High apply a directional brush pass after the world renders. Low skips the screen copy. Terrain shadows use a wider filter, and backlit hills pick up more haze. The existing season palettes are unchanged. |
+| 11 | Young trees grow in pockets at Copper Wood and Northlight Ridge. Instanced flower drifts, ferns and rushes respond to wind, contact and snow. Lower quality shortens the visible range and draws fewer plants. |
+| 12 | Check the courtyard paving, raised flower beds, lamps, bunting, porch roofs, glazed jars, bakery shelves and varied cottage rooflines. Counters and raised beds have collision shapes. Building interiors remain outside the playable area. |
+
+The procedural additions require no asset downloads beyond the existing vegetation. The new `tests/countryside.test.ts` checks rendering resources, ground cover placement, garden collisions and clear aisles. Use the commands above for the full suite. Verify frame rates and memory on actual phones or integrated graphics before raising quality defaults.
+
 ## Earlier prototype implementation passes
 
 | Iteration | Changes |
@@ -55,4 +67,4 @@ Run `npm run typecheck`, `npm test` and `VITE_BASE_PATH=/Dream/ npm run build` i
 - Check frame times and battery use on physical phones and integrated graphics. Software WebGL and emulated touch do not establish hardware performance.
 - Play the longer loop in both directions and inspect seams, roadside collisions and vegetation transitions. Meadow tiles reduce rendering work but the valley is still built in memory.
 - The style uses layered painted textures and stylized geometry. Close-up foliage, contact shadows and character clothing need further art review against the visual references.
-- Review and merge the feature branch before a public release. The existing GitHub Pages workflow is manual. This pass left main, repository settings and deployment untouched.
+- Review the branch before merging. After merging into `main`, check the GitHub Pages deployment run and verify the public build.

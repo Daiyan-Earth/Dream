@@ -1,3 +1,4 @@
+import { reserveBeds } from '../dream/courts';
 import { layoutDream } from '../dream/layout';
 import { createClearanceIndex } from './clearance';
 import {
@@ -1082,6 +1083,19 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     });
   });
 
+  // Counter boxes match the two trays, leaving a clear lane to each shop door.
+  for (const b of buildings) {
+    if (!b.hasStall) continue;
+    for (const side of [-1, 1]) {
+      const dx = side * b.width * .2, dz = b.depth * .5 + 1.47;
+      colliders.push({
+        kind: 'box', label: 'market counter', yaw: b.yaw, halfW: .70, halfD: .45,
+        x: b.x + dx * Math.cos(b.yaw) + dz * Math.sin(b.yaw),
+        z: b.z - dx * Math.sin(b.yaw) + dz * Math.cos(b.yaw),
+      });
+    }
+  }
+
   // Two outlying farmsteads in Ribbon Fields.
   const farmCoords: Array<{ x: number; z: number; yaw: number }> = [
     { x: lmDefs.ribbon_fields.x + 14, z: lmDefs.ribbon_fields.z - 22, yaw: -0.6 },
@@ -1688,7 +1702,39 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     isWalkableWater,
     layoutHash,
   };
-  return { ...base, dream: layoutDream(base) };
+  const dream = layoutDream(base);
+
+  // Add a second age of trees after the original layout is settled. Protect
+  // soft wildlife routes as well as physical objects and the two grove views.
+  const grove = createStream(GENERATOR_VERSION, seed, 'woodland margins');
+  const clear = createClearanceIndex(colliders);
+
+  for (const [anchor, pockets] of [[lmDefs.copper_wood, 14], [lmDefs.northlight_ridge, 7]] as const) {
+    for (let j = 0; j < pockets; j++) {
+      const a = j * 2.4, distance = j < 4 ? 18 : grove.range(24, 82);
+      const cx = anchor.x + Math.sin(a) * distance, cz = anchor.z + Math.cos(a) * distance;
+      for (let n = 0; n < 9; n++) {
+        const x = cx + grove.range(-12, 12), z = cz + grove.range(-11, 11);
+        if (!clear(x, z, 1.45) || Math.hypot(x-anchor.x,z-anchor.z) < 9 ||
+            dream.wild.some(h => Math.hypot(h.x-x,h.z-z) < 5.6) ||
+            dream.sites.some(h => Math.hypot(h.x-x,h.z-z) < 10)) continue;
+        const kind = anchor === lmDefs.northlight_ridge ? 'spruce' : grove.chance(.58) ? 'birch' : 'autumn';
+        if (!tryAddTree(kind, x, z, 4.7, true)) continue;
+        const sapling = trees[trees.length - 1];
+        const ratio = grove.range(.60, .91);
+        sapling.height *= ratio;
+        sapling.crownRadius *= ratio;
+        sapling.scale *= ratio;
+        sapling.trunkRadius *= ratio;
+        colliders[colliders.length - 1].radius = sapling.trunkRadius * 1.15;
+      }
+
+    }
+  }
+  const world = { ...base, dream };
+  dream.beds = reserveBeds(world);
+  return world;
+
 }
 
 export function validateWorld(world: WorldSpec): ValidationReport {

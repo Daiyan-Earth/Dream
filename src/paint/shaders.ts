@@ -122,8 +122,11 @@ vec3 applyPainterlyLight(
   float camDist = length(cameraPosition - worldPos);
   // Cool air pools lower in the valley. Keep the immediate foreground crisp.
   float air = smoothstep(18.0, 170.0, camDist) * (1.0 - smoothstep(8.0, 70.0, worldPos.y));
-  float fogF = 1.0 - exp(-pow(camDist * fogDensity, 1.55) - 0.095 * air);
+  // Backlit ridges pick up the sun through a thin bank of valley mist.
+  float haze = smoothstep(28., 155., camDist) * max(0., dot(-viewDir,sunDir));
+  float fogF = 1.0 - exp(-pow(camDist * fogDensity, 1.55) - 0.16 * air - 0.11*haze);
   vec3 valleyMist = fogColor * mix(vec3(1.0),vec3(0.72,0.88,1.04),air);
+  valleyMist += sunColor * haze * haze * .15 * sunIntensity;
   col = mix(col, valleyMist, clamp(fogF, 0.0, 0.96));
   return col;
 }
@@ -254,7 +257,12 @@ export function createPaintedTerrainMaterial(
         vec3 fleck = texture2D(uPigment, mat2(0.86,0.51,-0.51,0.86)*p*0.105).rgb;
         vec3 wide = texture2D(uPigment, p*vec2(0.028,0.05)).rgb;
         vec3 stroke = mix(fleck,wide,0.36 + 0.46*detailFade);
-        float projectedShade = texture2D(uLayers, mapUV + uSunDir.xz * (0.005 / max(0.50, uSunDir.y))).g;
+        vec2 shadowUV = mapUV + uSunDir.xz * (0.005 / max(0.50, uSunDir.y));
+        vec2 blur = vec2(.00088,.00046);
+        vec2 perp = vec2(-blur.y,blur.x);
+        float projectedShade = texture2D(uLayers,shadowUV).g*.36
+            + .16*(texture2D(uLayers,shadowUV+blur).g+texture2D(uLayers,shadowUV-blur).g+
+                   texture2D(uLayers,shadowUV+perp).g+texture2D(uLayers,shadowUV-perp).g);
         float shade = clamp(0.45*layers.g+projectedShade*(0.78+0.35*stroke.r),0.0,1.0);
         float tracks = layers.b;
         vec3 roadCol = mix(uRoadMid, uRoadTrack, tracks * (0.6 + (brush.r - 0.5) * 0.32));
@@ -292,6 +300,16 @@ export function createPaintedTerrainMaterial(
           vec2 joint = abs(fract(paving)-0.5);
           float mortar = smoothstep(0.405,0.49,max(joint.x,joint.y));
           vec3 stone = vec3(0.52,0.39,0.29) * (0.93 - 0.25*mortar + 0.24*wide.r);
+          // The fountain sits one metre off the landmark center.
+          vec2 court = square + vec2(1.,-1.);
+          float radius = length(court);
+          float petal = .5+.5*cos(8.*atan(court.y,court.x+.0001));
+          float band = abs(radius-4.45);
+          float outline = 1.-smoothstep(.06,.14,abs(band-.37));
+          float mosaic = 1.-smoothstep(.28,.45,band);
+          float ray = smoothstep(.72,.96,petal)*(1.-smoothstep(3.14,4.1,radius));
+          vec3 enamel = mix(vec3(.064,.27,.29),vec3(.86,.64,.33),max(petal*.6,outline));
+          stone = mix(stone,enamel*(.81+.39*wide.r-.18*mortar),max(ray,mosaic)*.88);
           ground = mix(ground,stone,1.0-smoothstep(10.7,12.8,length(square)+stroke.b));
         }
 

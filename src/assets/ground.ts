@@ -48,6 +48,13 @@ export function groundLayers(world: WorldSpec) {
     }
     ctx.restore();
   }
+  for (const bed of world.dream.beds) {
+    const shade = ctx.createRadialGradient(bed.x, bed.z, .87, bed.x, bed.z, 1.76);
+    shade.addColorStop(0, '#00d000');
+    shade.addColorStop(1, '#000000');
+    ctx.fillStyle = shade;
+    ctx.fillRect(bed.x - 1.8, bed.z - 1.8, 3.6, 3.6);
+  }
   const rand = createStream(1,world.seed,'canopy shade');
   const willows = world.dream.sites.filter(s => s.kind === 'willow').map(s => ({
     ...s, crownRadius: 5.8 + s.variant * 0.55,
