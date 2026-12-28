@@ -557,3 +557,17 @@ details.pv-preview-playing { padding: 7px 12px; font-size: 0.78rem; }
 @media (pointer: coarse) {
   .pv-prompt.pv-key-hint { display: none; }
 }
+
+/* Keep the rider visible between the joystick and the action buttons. */
+@media (max-height: 460px) and (orientation: landscape) and (max-width: 760px) {
+  .pv-prompt.pv-key-hint, .pv-landmark-sub { display: none; }
+  .pv-landmark-banner, .pv-preview-playing ~ .pv-landmark-banner {
+    top: max(58px, calc(env(safe-area-inset-top) + 44px));
+    left: auto;
+    right: max(16px, env(safe-area-inset-right));
+    transform: none;
+    padding: 5px 10px;
+    max-width: 42vw;
+  }
+  .pv-landmark-title { font-size: 0.88rem; }
+}

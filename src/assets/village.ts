@@ -64,6 +64,42 @@ export function villageKit(track: <T extends {dispose():void}>(v:T)=>T) {
         put(m.trim,side*w*1.2*f,h+b.roofHeight*(1-f)+0.07,0,0.12,0.1,b.depth+1.4);
       }
     }
+    // A shallow gabled dormer on the slope opposite the chimney.
+    if (b.depth >= 5 && b.roofHeight >= 2.3) {
+      const x = -w * 0.88;
+      const y = h + b.roofHeight * (1 - 0.88 / 1.2);
+      const z = d * (b.variant % 2 ? 0.24 : -0.24);
+      put(m.plaster, x + 0.55, y + 0.49, z, 1.16, 1.12, 1.46);
+      put(m.trim, x - 0.06, y + 0.52, z, 0.08, 1.02, 1.14);
+      put(m.glass, x - 0.12, y + 0.54, z, 0.07, 0.81, 0.89);
+      put(m.timber, x - 0.17, y + 0.54, z, 0.05, 0.88, 0.07);
+      put(m.timber, x - 0.17, y + 0.54, z, 0.05, 0.07, 0.94);
+      put(m.wood, x - 0.1, y + 0.09, z, 0.36, 0.12, 1.34);
+      put(m.trim, x + 0.42, y + 1.03, z, 1, 0.98, 0.98).rotation.x = Math.PI / 4;
+      for (const side of [-1, 1]) {
+        put(m.timber, x + 0.58, y + 1.36, z + side * 0.46, 1.85, 0.15, 1.31).rotation.x = side * 0.75;
+      }
+    }
+
+    // A plank door, wrought strap hinges, and brass latch.
+    for (let i = -2; i <= 2; i++) {
+      put(m.wood, i * 0.22, 1.53, d + 0.16, 0.20, 1.9, 0.046);
+    }
+    for (const y of [0.92, 2.16]) {
+      put(m.iron, -0.35, y, d + 0.2, 0.48, 0.085, 0.055);
+    }
+    put(m.gold, 0.33, 1.43, d + 0.25, 0.089, 0.089, 0.089, fruit);
+
+    // Split logs lie against the sheltered side, with pale cut ends.
+    for (let row = 0; row < 3; row++) {
+      for (let i = 0; i < 4 - row; i++) {
+        const z = 0.5 + (i - (3 - row) / 2) * 0.32;
+        const y = 0.47 + row * 0.27;
+        const x = -w - 0.53 - ((row + i) % 3) * 0.035;
+        put(m.timber, x, y, z, 0.32, 0.88, 0.32, round).rotation.z = Math.PI / 2;
+        put(m.wood, x - 0.45, y, z, 0.26, 0.03, 0.26, round).rotation.z = Math.PI / 2;
+      }
+    }
     if (b.hasStall) {
       // Hanging shop badges with a loaf or an apple, visible from the square.
       const sx = -w*0.84;

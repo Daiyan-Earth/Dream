@@ -205,6 +205,39 @@ export class PaintedValleyEngine {
   private frameId = 0;
   private disposed = false;
   private lastTime = 0;
+  private cameraFree!: ReturnType<typeof createClearanceIndex>;
+  private outlines?: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+
+  private toggleOutlines() {
+    if (this.outlines) {
+      this.scene.remove(this.outlines);
+      this.outlines.geometry.dispose();
+      this.outlines.material.dispose();
+      this.outlines = undefined;
+      return;
+    }
+    const vertices: number[] = [];
+    for (const c of this.world.colliders) {
+      const cos = Math.cos(c.yaw ?? 0), sin = Math.sin(c.yaw ?? 0);
+      const count = c.kind === 'circle' ? 20 : 4;
+      const point = (i: number) => {
+        const angle = i * Math.PI * 2 / count;
+        const u = count === 4 ? (i % 4 < 2 ? -1 : 1) * (c.halfW ?? 2) : Math.cos(angle) * (c.radius ?? 0.5);
+        const v = count === 4 ? (i % 4 === 0 || i % 4 === 3 ? -1 : 1) * (c.halfD ?? 2) : Math.sin(angle) * (c.radius ?? 0.5);
+        const x = c.x + cos * u + sin * v, z = c.z - sin * u + cos * v;
+        vertices.push(x, this.world.surfaceHeightAt(x, z) + 0.15, z);
+      };
+      for (let i = 0; i < count; i++) { point(i); point(i + 1); }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    this.outlines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+      color: 0x39ffff, depthTest: false, depthWrite: false, transparent: true, opacity: 0.8,
+    }));
+    this.outlines.renderOrder = 999;
+    this.scene.add(this.outlines);
+  }
+
   private obstacleFree!: ReturnType<typeof createClearanceIndex>;
   private stoppingToPark = false;
   private parkBlocked = false;
@@ -357,6 +390,9 @@ export class PaintedValleyEngine {
   private loadWorld(seed: number, resetActors: boolean) {
     const cleanSeed = normalizeSeed(seed);
     this.world = generateWorld(cleanSeed);
+    if (this.outlines) this.toggleOutlines();
+    this.cameraFree = createClearanceIndex(this.world.colliders.filter(c =>
+      !/^(bench|fallen_log|fence:)|_rail$/.test(c.label ?? '')));
     this.obstacleFree = createClearanceIndex(this.world.colliders);
     this.stoppingToPark = this.parkBlocked = false;
     this.presets = buildCameraPresets(this.world);
@@ -476,7 +512,7 @@ export class PaintedValleyEngine {
       }
     }
 
-    const bikePosOk = this.isPositionClear(save.bike.x, save.bike.z);
+    const bikePosOk = this.bikeClear(save.bike.x, save.bike.z, save.bike.yaw);
     const bx = bikePosOk ? save.bike.x : this.world.initialBike.x;
     const bz = bikePosOk ? save.bike.z : this.world.initialBike.z;
     const by = this.world.surfaceHeightAt(bx, bz);
@@ -611,6 +647,10 @@ export class PaintedValleyEngine {
 
     if (code === 'Escape' && !e.repeat) {
       this.setPaused(!this.paused);
+      return;
+    }
+    if (code === 'KeyV' && !e.repeat) {
+      this.toggleOutlines();
       return;
     }
     if (code === 'KeyH' && !e.repeat) {
@@ -917,7 +957,8 @@ export class PaintedValleyEngine {
       [this.traveler.x - fwdX * 1.9, this.traveler.z - fwdZ * 1.9],
     ];
     const picked =
-      candidates.find(([cx, cz]) => this.isPositionClear(cx, cz)) ?? [this.traveler.x, this.traveler.z];
+      candidates.find(([cx, cz]) => this.bikeClear(cx, cz, this.traveler.yaw));
+    if (!picked) return;
     const [tx, tz] = picked;
     this.bike.x = tx;
     this.bike.z = tz;
@@ -1049,34 +1090,44 @@ export class PaintedValleyEngine {
     return this.obstacleFree(x, z, actorRadius);
   }
 
+  private bikeClear(x: number, z: number, yaw: number) {
+    const dx = Math.sin(yaw) * BIKE_WHEELBASE * 0.5;
+    const dz = Math.cos(yaw) * BIKE_WHEELBASE * 0.5;
+    return this.isPositionClear(x, z, 0.48) &&
+      this.isPositionClear(x + dx, z + dz, 0.35) && this.isPositionClear(x - dx, z - dz, 0.35);
+  }
+
   private resolveMove(
     curX: number,
     curZ: number,
     nextX: number,
     nextZ: number,
     actorRadius = 0.45,
+    bikeYaw?: number,
   ): { x: number; z: number } {
     const dx = nextX - curX;
     const dz = nextZ - curZ;
     const distance = Math.hypot(dx, dz);
+    const clear = (x: number, z: number) => bikeYaw === undefined
+      ? this.isPositionClear(x, z, actorRadius) : this.bikeClear(x, z, bikeYaw);
     // Sweep the full movement vector to prevent tunnelling through thin rails at high speed.
     const steps = Math.max(1, Math.ceil(distance / 0.3));
     let x = curX;
     let z = curZ;
 
     for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const candidateX = curX + dx * t;
-      const candidateZ = curZ + dz * t;
-      if (this.isPositionClear(candidateX, candidateZ, actorRadius)) {
+
+      const candidateX = x + dx / steps;
+      const candidateZ = z + dz / steps;
+      if (clear(candidateX, candidateZ)) {
         x = candidateX;
         z = candidateZ;
         continue;
       }
 
       // Try axis-separated movement from the last safe point to slide along the obstacle.
-      const slideX = this.isPositionClear(candidateX, z, actorRadius);
-      const slideZ = this.isPositionClear(x, candidateZ, actorRadius);
+      const slideX = clear(candidateX, z);
+      const slideZ = clear(x, candidateZ);
       if (slideX && slideZ) {
         if (Math.abs(dx) >= Math.abs(dz)) x = candidateX;
         else z = candidateZ;
@@ -1085,7 +1136,7 @@ export class PaintedValleyEngine {
       } else if (slideZ) {
         z = candidateZ;
       }
-      break;
+      if (!slideX && !slideZ) break;
     }
     return { x, z };
   }
@@ -1336,7 +1387,12 @@ export class PaintedValleyEngine {
     b.steerAngle += (targetSteer - b.steerAngle) * (1 - Math.exp(-8.5 * dt));
 
     const yawRate = (b.speed * Math.tan(b.steerAngle)) / BIKE_WHEELBASE;
-    b.yaw += yawRate * dt;
+    const turn = yawRate * dt;
+    const slices = Math.max(1, Math.ceil(Math.abs(turn) / 0.08));
+    for (let i = 0; i < slices; i++) {
+      if (!this.bikeClear(b.x, b.z, b.yaw + turn / slices)) break;
+      b.yaw += turn / slices;
+    }
 
     const targetLean = clamp(-yawRate * b.speed * 0.065, -0.26, 0.26);
     b.leanAngle += (targetLean - b.leanAngle) * (1 - Math.exp(-7 * dt));
@@ -1352,7 +1408,7 @@ export class PaintedValleyEngine {
 
     const nfx = Math.sin(b.yaw);
     const nfz = Math.cos(b.yaw);
-    const resolved = this.resolveMove(b.x, b.z, b.x + nfx * b.speed * dt, b.z + nfz * b.speed * dt, 0.82);
+    const resolved = this.resolveMove(b.x, b.z, b.x + nfx * b.speed * dt, b.z + nfz * b.speed * dt, 0.48, b.yaw);
     const moved = Math.hypot(resolved.x - b.x, resolved.z - b.z);
     if (moved < Math.abs(b.speed * dt) * 0.35 && Math.abs(b.speed) > 0.5) {
       b.speed *= 0.25;
@@ -1477,6 +1533,15 @@ export class PaintedValleyEngine {
       this.camCurLook.lerp(this._v3, blend);
     }
     this.camera.position.copy(this.camCurPos);
+    // Keep the damped orbit intact so it recovers after passing a trunk or wall.
+    const length = this.camCurLook.distanceTo(this.camCurPos);
+    for (let d = 0.35; d < length; d += 0.16) {
+      const q = this._v3.lerpVectors(this.camCurLook, this.camCurPos, d / length);
+      if (!this.cameraFree(q.x, q.z, 0.23) || q.y < this.world.surfaceHeightAt(q.x, q.z) + 0.25) {
+        this.camera.position.lerpVectors(this.camCurLook, this.camCurPos, Math.max(0.25, d - 0.2) / length);
+        break;
+      }
+    }
     this.camera.lookAt(this.camCurLook);
 
     // Subtle speed FOV widening when cycling
@@ -1684,6 +1749,7 @@ export class PaintedValleyEngine {
   }
 
   dispose() {
+    if (this.outlines) this.toggleOutlines();
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);

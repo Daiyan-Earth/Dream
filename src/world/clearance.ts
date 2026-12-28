@@ -2,7 +2,7 @@ import type { Collider } from '../types';
 
 const CELL_SIZE = 16;
 // The broad phase is padded for the bicycle footprint; callers may use smaller radii.
-const MAX_ACTOR_RADIUS = 1.0;
+const MAX_ACTOR_RADIUS = 1.5;
 
 // Index each obstacle in every cell touched by its bounds, including actor padding.
 export function createClearanceIndex(obstacles: Collider[]) {
