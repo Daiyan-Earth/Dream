@@ -1042,6 +1042,12 @@ export function createPaintedWaterMaterial(
         float fogF = 1.0 - exp(-pow(camDist * uFogDensity, 1.6));
         col = mix(col, uFogColor, clamp(fogF, 0.0, 0.95));
 
+        // Broken threads of light follow the flow, brightest near the banks.
+        float filament = sin(vWorldPos.z*2.72 + vWorldPos.x*.37 + wetPaint.b*5. + uTime*.73);
+        float lace = smoothstep(.54,.96,filament) * smoothstep(.35,.74,wetPaint.g);
+        float edgeGlow = smoothstep(.34,.93,edgeDist);
+        vec3 magic = mix(vec3(.028,.88,.85),vec3(.42,.36,1.),uSnowFactor);
+        col += magic * (1.-uDaylight*.94) * (.052+edgeGlow*.21+lace*.69) * (1.-fogF);
         float frost = uPond*uSnowFactor*smoothstep(0.56,0.93,edgeDist+0.2*(wetPaint.b-0.5));
         col = mix(col,reflectSky*0.8+vec3(0.08,0.11,0.13),frost);
         float alpha = mix(0.92, 0.68, smoothstep(0.84, 1.0, edgeDist));
@@ -1255,6 +1261,24 @@ export function createSkyAuroraMaterial(
           sky += aCol * curtain * streaks * (0.35 + 0.65 * north) * uAuroraIntensity * 0.78;
         }
 
+        // A ringed companion above the river, with the far arc behind the disc.
+        vec3 axis = normalize(vec3(.36,.31,-1.));
+        float alignment = dot(axis,d);
+        if(alignment>.94){
+          vec3 across=normalize(cross(axis,vec3(0.,1.,0.)));
+          vec2 uv=vec2(dot(d,across),dot(d,cross(across,axis)));
+          uv=mat2(.94,-.342,.342,.94)*uv;
+          float radius=length(uv);
+          float disc=1.-smoothstep(.078,.081,radius);
+          float ring=length(uv*vec2(1.,4.4));
+          float bands=(1.-smoothstep(.002,.006,abs(ring-.133)))+.58*(1.-smoothstep(.001,.003,abs(ring-.148)));
+          vec3 planet=mix(vec3(.13,.12,.46),vec3(1.14,.63,.63),smoothstep(-.08,.06,uv.y+uv.x*.64));
+          planet*=.94+.08*sin(uv.y*245.+cloud1.b*3.);
+          float strength=1.-.56*uDaylight;
+          sky+=vec3(.21,.12,.32)*strength*exp(-radius*12.);
+          sky=mix(sky,planet,disc*strength);
+          sky+=vec3(1.,.78,.49)*bands*strength*(uv.y>0.?1.-disc:1.);
+        }
         gl_FragColor = vec4(sky, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

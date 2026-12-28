@@ -17,5 +17,12 @@ export default defineConfig({
     target: 'es2022',
     sourcemap: false,
     chunkSizeWarningLimit: 900,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{ name: 'three-core', test: /[\\/]three[\\/]build[\\/]/ }],
+        },
+      },
+    },
   },
 });

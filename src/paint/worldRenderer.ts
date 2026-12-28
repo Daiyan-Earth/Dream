@@ -1,3 +1,4 @@
+import { dreamRealm } from '../dream/realm';
 import { buildVegetation } from '../assets/vegetation';
 import { buildGrass } from '../assets/grass';
 import { villageKit } from '../assets/village';
@@ -2072,7 +2073,9 @@ export function buildWorldVisuals(
   // Reusable color updater so switching seasons NEVER recreates geometry!
   const tempColor = new THREE.Color();
   const reedDryColor = new THREE.Color('#7a6a44');
+  const realm = track(dreamRealm(group, world, uniforms, textures.brushGrain));
   const updateSeasonColors = (season: Season) => {
+    realm.season(season);
     vegetation.season(season);
     lilyMat.visible = season !== 'winter';
     lilyBloomMat.visible = season === 'spring' || season === 'summer';
@@ -2150,6 +2153,7 @@ export function buildWorldVisuals(
     meadow.quality(q);
     blades.quality(q);
     vegetation.quality(q);
+    realm.quality(q);
     pigment.anisotropy = q === 'low' ? 1 : q === 'balanced' ? 2 : 4;
     pigment.needsUpdate = true;
   };
@@ -2163,6 +2167,7 @@ export function buildWorldVisuals(
       meadow.update(camera.position);
       blades.update(camera);
       vegetation.update(camera);
+      realm.update(camera.position);
     },
     updateSeasonColors,
     updateQuality,

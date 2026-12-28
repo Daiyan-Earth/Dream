@@ -1,6 +1,6 @@
 # Painted Valley build review
 
-The prototype from milestones 01–08 remains the foundation. The following work extends it on the feature branch. All new world assets are procedural Three.js geometry, canvas textures or shader effects.
+The prototype from milestones 01–08 remains the foundation. The following work extends it on the feature branch. The Enchanted Countryside additions use procedural Three.js geometry, canvas textures and shaders alongside the existing GLB vegetation.
 
 ## Try the ride
 
@@ -11,7 +11,23 @@ Use Node 22 or newer. Run `npm install` and `npm run dev`. Open the local URL pr
 3. Open **Menu → Views**. Compare Market Corner with Ridge Night. Return to the traveler to recover the original season, weather and time. Use **H** for an unobstructed view.
 4. For a shared seed, expand **Preview** to keep the valley or go back to a previous save if one exists.
 
-## Implementation passes
+## Enchanted Countryside · Dreamlike Fantasy
+
+Open **Menu → Views** on seed **2718** and choose **Moonfall** for an overview. **Star Willow** shows the garden at dusk, **Moon Gate** looks through the arch in autumn, and **Sky Village** shows the floating roofs in winter. Select **Follow traveler** to restore the previous weather, season and time. The camera moves independently of the traveler. The islands are scenery and have no walkable surfaces.
+
+| Art iteration | What to look for |
+| --- | --- |
+| 5 | Flower clusters, spotted mushrooms, branching crystals, moss, berry bushes and star willows with hanging lights and dappled shade. |
+| 6 | Tiled turrets, hanging porch lights, a windmill finial, lanterns along bridge parapets and suspended settlements. |
+| 7 | Stags and foxes that react to an approaching traveler, koi circling above water, floating jellyfish and evening fireflies. |
+| 8 | Moonfall pours into the river west of the crossing. Follow the southern bank to a ruined arch. Approach the center to raise its crystal. The gates, willows and falls have arrival cues. |
+| 9 | A ringed planet, glowing currents, seasonal foliage, snow highlights, mist, wind and waterfall sound. Graphics quality adjusts the viewing distance of small props and animals and the number of particles. |
+
+The new modules live in `src/dream/`. The seeded layout reserves space for trees, gate posts and wildlife before rendering. Passages stay open. Discoveries are proximity effects and can be repeated. They add no fields to saved games.
+
+Run `npm run typecheck`, `VITE_BASE_PATH=/Dream/ npm run build` and `npm test -- --maxWorkers=1`. The tests in `tests/dream.test.ts` cover landmark placement, arch clearance, determinism, seasonal and quality changes and removing the scene. For manual review, ride from Lantern Oak to the bridge, try the four views, return to the traveler and approach an arch with ambience enabled.
+
+## Earlier prototype implementation passes
 
 | Iteration | Changes |
 | --- | --- |
@@ -25,7 +41,7 @@ Use Node 22 or newer. Run `npm install` and `npm run dev`. Open the local URL pr
 | 24–25 | Scenic view restoration, compact preview controls, touch brake, distance culling and reversible grass quality. |
 | 26 | Local release checks and Pages subpath verification. Publication remains pending. |
 
-## Verification
+## Earlier prototype verification
 
 Run `npm run typecheck`, `npm test` and `VITE_BASE_PATH=/Dream/ npm run build` in a POSIX shell. For PowerShell, set `$env:VITE_BASE_PATH="/Dream/"` before the build.
 

@@ -49,7 +49,10 @@ export function groundLayers(world: WorldSpec) {
     ctx.restore();
   }
   const rand = createStream(1,world.seed,'canopy shade');
-  for (const tree of world.trees) {
+  const willows = world.dream.sites.filter(s => s.kind === 'willow').map(s => ({
+    ...s, crownRadius: 5.8 + s.variant * 0.55,
+  }));
+  for (const tree of [...world.trees, ...willows]) {
     const r = tree.crownRadius;
     for (let i=0;i<42;i++) {
       const x = tree.x + (tree.kind === 'hero_oak' ? 2.6 : 0) + rand.range(-1,1)*r;
