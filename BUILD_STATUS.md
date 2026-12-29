@@ -2,6 +2,28 @@
 
 The prototype from milestones 01–08 remains the foundation. The following work extends it on the feature branch. The Enchanted Countryside additions use procedural Three.js geometry, canvas textures and shaders alongside the existing GLB vegetation.
 
+## Seven Districts · iterations 13–15
+
+The world now spans 1,536 × 1,536 metres. The original village, roads and saves stay in the central district. Six outer districts share a circular road 536 metres from the centre. The border highlands frame the playable area.
+
+Press **M** or tap **Map** to pause and open the north-up map. Select a name and choose **Mark seal** for a compass bearing and straight-line distance. **Travel** brings the bicycle and keeps the current riding mode. Travel is available from the start. Ride or walk through a glowing ring to earn its seal. Each seed keeps its own progress in this browser. A shared preview only saves discoveries when you choose to keep it.
+
+| District | Landscape | Monument |
+| --- | --- | --- |
+| Painted Valley | River meadows | Moonfall Orrery above the falls, with the seal at Moon Gate |
+| Rimehold | Glacial ridges | Cathedral of Ice |
+| Saffron Reach | Sandstone and dunes | Gate of Two Suns |
+| Jade Stair | Bamboo terraces | Temple of Rain |
+| Rosewake | Flowering hills | The First Bough |
+| Lumen Fen | Luminous mushroom hollows | Harp of Echoes |
+| Cinderfall | Volcanic basalt | Beacon of Embers |
+
+- **13** adds a masked keeper near each seal. They patrol by day and gather by their rings after dusk. Approach or ring **F** on the bicycle to see a lantern salute and nearby wildlife react.
+- **14** adds the districts, map, seals and two island routes. Collect the Saffron Reach or Lumen Fen seal, then select that district on the map to visit the Sun Observatory or Garden of Stars. Travel to any ground district to descend.
+- **15** splits the ground into 64 patches, batches distant groves and adjusts render resolution after sustained slow frames on hardware WebGL. The map supports touch and keyboard navigation.
+
+The new models are procedural. For replacement models, use the anchors in `src/districts/atlas.ts` and the local coordinates in `src/districts/monuments.ts`. For each outer monument, the base sits at elevation 23 m and local +Z faces the ring road. Update collision footprints with the models.
+
 ## Try the ride
 
 Use Node 22 or newer. Run `npm install` and `npm run dev`. Open the local URL printed by Vite.
@@ -13,7 +35,7 @@ Use Node 22 or newer. Run `npm install` and `npm run dev`. Open the local URL pr
 
 ## Enchanted Countryside · Dreamlike Fantasy
 
-Open **Menu → Views** on seed **2718** and choose **Moonfall** for an overview. **Star Willow** shows the garden at dusk, **Moon Gate** looks through the arch in autumn, and **Sky Village** shows the floating roofs in winter. Select **Follow traveler** to restore the previous weather, season and time. The camera moves independently of the traveler. The islands are scenery and have no walkable surfaces.
+Open **Menu → Views** on seed **2718** and choose **Moonfall** for an overview. **Star Willow** shows the garden at dusk, **Moon Gate** looks through the arch in autumn, and **Sky Village** shows the floating roofs in winter. Select **Follow traveler** to restore the previous weather, season and time. The camera moves independently of the traveler. The original Sky Village remains scenery. Two new islands have playable decks.
 
 | Art iteration | What to look for |
 | --- | --- |

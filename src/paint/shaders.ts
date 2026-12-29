@@ -1,3 +1,4 @@
+import { pathGLSL } from '../districts/trail';
 import { bendGrass, meadowLight } from './meadowLight';
 import * as THREE from 'three';
 
@@ -164,6 +165,7 @@ export function createPaintedTerrainMaterial(
     },
     vertexShader: /* glsl */ `
       attribute vec4 aPaintMask;
+      attribute vec3 aDistrict;
       attribute vec2 aFlowDir;
       attribute float aShoreMask;
 
@@ -172,12 +174,14 @@ export function createPaintedTerrainMaterial(
       varying vec4 vMask;
       varying vec2 vFlowDir;
       varying float vShore;
+      varying vec3 vDistrict;
 
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         vNormal = normalize(mat3(modelMatrix) * normal);
         vMask = aPaintMask;
+        vDistrict = aDistrict;
         vFlowDir = aFlowDir;
         vShore = aShoreMask;
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -186,6 +190,7 @@ export function createPaintedTerrainMaterial(
     fragmentShader: /* glsl */ `
       uniform float uLeafLoss;
       uniform vec2 uSquare;
+      ${pathGLSL}
       uniform sampler2D uLayers;
       uniform float uTime;
       ${meadowLight}
@@ -212,6 +217,7 @@ export function createPaintedTerrainMaterial(
       varying vec4 vMask;
       varying vec2 vFlowDir;
       varying float vShore;
+      varying vec3 vDistrict;
 
       ${PAINTERLY_LIGHT_CHUNK}
 
@@ -313,6 +319,20 @@ export function createPaintedTerrainMaterial(
           ground = mix(ground,stone,1.0-smoothstep(10.7,12.8,length(square)+stroke.b));
         }
 
+        float radiusWorld=length(p);
+        if(radiusWorld>330.){
+          float margin=smoothstep(330.,407.,radiusWorld);
+          float stripe=sin(vWorldPos.y*1.58+brush.g*4.5);
+          vec3 land=mix(vDistrict,rockCol,smoothstep(.05,.47,slope)*.76);
+          land*=.72+.43*bMid.g+.17*wide.b+.11*stripe;
+          float track=realmPath(p);
+          float lane=1.-smoothstep(2.45,3.45,track+fleck.r*.55);
+          float rut=1.-smoothstep(.12,.36,abs(track-1.04));
+          vec3 trail=mix(uRoadMid, uRoadTrack, rut*.7)*(.83+.29*brush.g);
+          ground=mix(ground,mix(land,trail,lane),margin);
+          roadF=max(roadF,lane);
+          shade*=1.-margin;
+        }
         // Seasonal snow accumulation on upward faces, thinned along worn roads
         float snowUp = smoothstep(0.46, 0.84, N.y);
         float snowPathThin = 1.0 - roadF * 0.58;

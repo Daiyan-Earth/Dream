@@ -111,7 +111,7 @@ export function fauna(group: T.Group, w: WorldSpec, u: PaintUniforms, mat: T.Sha
   });
   let last = u.uTime.value;
   return {
-    update(eye: T.Vector3, range: number) {
+    update(eye: T.Vector3, range: number, bell=0) {
       const time = u.uTime.value,
         dt = T.MathUtils.clamp(time - last, 0, 0.12);
       last = time;
@@ -122,7 +122,7 @@ export function fauna(group: T.Group, w: WorldSpec, u: PaintUniforms, mat: T.Sha
         if (!root.visible) continue;
         const t = time + phase;
         if (!fly) {
-          const near = Math.hypot(root.position.x - u.uContact.value.x, root.position.z - u.uContact.value.y) < 6;
+          const near = Math.hypot(root.position.x - u.uContact.value.x, root.position.z - u.uContact.value.y) < (bell > 0 ? 21 : 6);
           const pace = near ? 1.1 : 0.32 * T.MathUtils.smoothstep(Math.sin(t * 0.47), -0.61, 0.26);
           c.angle += dt * pace;
           const x = p.x + Math.sin(c.angle) * 3,
