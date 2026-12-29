@@ -1,3 +1,4 @@
+import { realms } from '../districts/atlas';
 import { dreamRealm } from '../dream/realm';
 import { buildVegetation } from '../assets/vegetation';
 import { buildGrass } from '../assets/grass';
@@ -60,7 +61,7 @@ export interface WorldVisuals {
   skyMesh: THREE.Mesh;
   animated: AnimatedWorldRefs;
   updateSeasonColors: (season: Season) => void;
-  updateView: (camera: THREE.Camera) => void;
+  updateView: (camera: THREE.Camera, hour?:number, bell?:number) => void;
   updateQuality: (quality: QualityPreset) => void;
   dispose: () => void;
 }
@@ -508,9 +509,9 @@ export function buildWorldVisuals(
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
   skyMesh.frustumCulled = false;
 
-  // 2. PAINTED VALLEY TERRAIN (880 x 880 m with smoother 216x216 mesh so roads & hills never polygon-clip!)
-  const terrainSpan = 880;
-  const segs = 216;
+  // Preserve the valley's exact vertex spacing across the enlarged map.
+  const terrainSpan = 1760;
+  const segs = 432;
   const terrainGeo = track(new THREE.PlaneGeometry(terrainSpan, terrainSpan, segs, segs));
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -518,6 +519,9 @@ export function buildWorldVisuals(
   const vertCount = posAttr.count;
   const paintMasks = new Float32Array(vertCount * 4);
   const flowDirs = new Float32Array(vertCount * 2);
+  const pigments = new Float32Array(vertCount * 3);
+  const groundColors = realms.map(d => new THREE.Color(d.ground));
+  const districtColor = new THREE.Color();
   const shoreMasks = new Float32Array(vertCount);
 
   const cw = world.landmarks.copper_wood;
@@ -529,6 +533,17 @@ export function buildWorldVisuals(
     const z = posAttr.getZ(i);
     const y = world.terrainHeightAt(x, z);
     posAttr.setY(i, y);
+    const sector = Math.atan2(x, -z) * 3 / Math.PI + 6;
+    const k = Math.floor(sector);
+    districtColor.copy(groundColors[1 + k % 6])
+      .lerp(groundColors[1 + (k + 1) % 6], THREE.MathUtils.smoothstep(sector - k, .44, .56))
+      .toArray(pigments, i*3);
+    if (x*x+z*z > 418*418) {
+      // Village masks have no influence beyond the transition.
+      flowDirs[i*2] = .82;
+      flowDirs[i*2+1] = .56;
+      continue;
+    }
 
     const ri = world.roadInfoAt(x, z);
     const wi = world.riverInfoAt(x, z);
@@ -562,6 +577,7 @@ export function buildWorldVisuals(
     }
   }
 
+  terrainGeo.setAttribute('aDistrict', new THREE.BufferAttribute(pigments,3));
   terrainGeo.setAttribute('aPaintMask', new THREE.BufferAttribute(paintMasks, 4));
   terrainGeo.setAttribute('aFlowDir', new THREE.BufferAttribute(flowDirs, 2));
   terrainGeo.setAttribute('aShoreMask', new THREE.BufferAttribute(shoreMasks, 1));
@@ -571,8 +587,23 @@ export function buildWorldVisuals(
   const layers = track(groundLayers(world));
   const terrainMat = track(createPaintedTerrainMaterial(textures.brushGrain, uniforms, layers, pigment));
   terrainMat.uniforms.uSquare.value.set(world.landmarks.mill_green.x,world.landmarks.mill_green.z);
-  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
-  group.add(terrainMesh);
+  // Indexed patches share all attributes. A distant invisible quadrant costs
+  // no vertex processing, and the original grid remains available to grass.
+  for (let row=0;row<segs;row+=54) for (let col=0;col<segs;col+=54) {
+    const patch=track(new THREE.BufferGeometry());
+    for (const key of Object.keys(terrainGeo.attributes)) patch.setAttribute(key,terrainGeo.getAttribute(key));
+    const indices:number[]=[];
+    const bounds=new THREE.Box3(), point=new THREE.Vector3();
+    for (let j=row;j<=row+54;j++) for (let k=col;k<=col+54;k++){
+      const i=j*(segs+1)+k;
+      bounds.expandByPoint(point.fromBufferAttribute(posAttr,i));
+      if(j===row+54||k===col+54)continue;
+      indices.push(i,i+segs+1,i+1,i+segs+1,i+segs+2,i+1);
+    }
+    patch.setIndex(indices);
+    patch.boundingSphere=bounds.getBoundingSphere(new THREE.Sphere());
+    group.add(new THREE.Mesh(patch,terrainMat));
+  }
 
   // Static architecture container merged by material at the end for minimal draw calls
   const staticGroup = new THREE.Group();
@@ -746,7 +777,7 @@ export function buildWorldVisuals(
   massifDefs.forEach((def) => {
     const geo = track(buildAlpineRidgeGeo(world.seed + def.seed, def.rx, def.rz, def.h));
     const peak = new THREE.Mesh(geo, mountainMat);
-    peak.position.set(def.x + mRng.range(-12, 12), -24, def.z + mRng.range(-10, 10));
+    peak.position.set(def.x * 2.3 + mRng.range(-12, 12), 12, def.z * 2.3 + mRng.range(-10, 10));
     peak.rotation.y = def.yaw;
     staticGroup.add(peak);
   });
@@ -1720,7 +1751,7 @@ export function buildWorldVisuals(
   const ringPineTrunkData: number[] = [];
   for (let i = 0; i < treeRingCount; i++) {
     const ang = (i / treeRingCount) * Math.PI * 2 + fRng.range(-0.04, 0.04);
-    const rad = fRng.range(324, 361);
+    const rad = fRng.range(323, 346);
     const tx = Math.cos(ang) * rad;
     const tz = Math.sin(ang) * rad;
     // Distant proxies belong beyond the navigable trails.
@@ -2174,11 +2205,11 @@ export function buildWorldVisuals(
     group,
     skyMesh,
     animated,
-    updateView(camera) {
+    updateView(camera,hour,bell) {
       meadow.update(camera.position);
       blades.update(camera);
       vegetation.update(camera);
-      realm.update(camera.position);
+      realm.update(camera.position,hour,bell);
     },
     updateSeasonColors,
     updateQuality,

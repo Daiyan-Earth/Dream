@@ -1,3 +1,4 @@
+import { mountAtlas } from './atlas';
 import { PaintedValleyEngine, HudSnapshot } from '../game/engine';
 import {
   QualityPreset,
@@ -20,6 +21,7 @@ function headingToLabel(deg: number): string {
 }
 
 interface DynamicBindings {
+  district?: HTMLElement;
   previewBanner?: HTMLElement;
   previewText?: HTMLElement;
   shareErrorBanner?: HTMLElement;
@@ -83,7 +85,7 @@ export class PaintedValleyHud {
 
   render(snap: HudSnapshot) {
     this.lastSnap = snap;
-    const mode =
+    const mode = snap.mapOpen ? 'atlas' :
       snap.entered && snap.uiHidden && !snap.paused
         ? 'hidden'
         : !snap.entered
@@ -102,6 +104,10 @@ export class PaintedValleyHud {
       this.bind = {};
       this.root.innerHTML = '';
 
+      if (mode === 'atlas') {
+        mountAtlas(this.root,this.engine);
+        return;
+      }
       if (mode === 'hidden') {
         const restore = document.createElement('button');
         restore.className = 'pv-hud-btn pv-restore-ui';
@@ -229,6 +235,13 @@ export class PaintedValleyHud {
     menuBtn.title = 'Press Esc to pause and adjust settings';
     menuBtn.addEventListener('click', () => this.engine.setPaused(true));
 
+    const map = this.makeBtn('Map',()=>this.engine.toggleMap(),'pv-hud-btn');
+    map.title='World map (M)';
+    actions.appendChild(map);
+    const district=document.createElement('div');
+    district.className='district-hint';
+    leftGroup.appendChild(district);
+    this.bind.district=district;
     actions.appendChild(hideBtn);
     actions.appendChild(menuBtn);
     topbar.appendChild(actions);
@@ -383,6 +396,7 @@ export class PaintedValleyHud {
     title.textContent = 'Painted Valley';
     header.appendChild(title);
     header.appendChild(this.makeBtn('Resume', () => this.engine.setPaused(false), 'pv-btn pv-btn-primary'));
+    header.insertBefore(this.makeBtn('Map',()=>this.engine.toggleMap()),header.lastChild);
     modal.appendChild(header);
 
     // Tabs
@@ -540,6 +554,7 @@ export class PaintedValleyHud {
         ['E', 'Sit on nearby bench or stand up'],
         ['B', 'Mount or dismount bicycle'],
         ['F', 'Ring bicycle bell (people step aside)'],
+        ['M', 'District map, seals and travel'],
         ['R', 'Return to last safe path'],
         ['H', 'Hide or show interface'],
         ['Esc', 'Open or close menu'],
@@ -833,6 +848,10 @@ export class PaintedValleyHud {
       b.entryWarning.textContent = snap.storageWarning ?? '';
     }
 
+    if(b.district){
+      b.district.hidden=!!snap.activePreset||!settings.showCompass;
+      b.district.textContent=this.engine.journey.guide(this.engine.mapActor(),snap.headingDeg);
+    }
     if (b.compass) {
       b.compass.style.display = settings.showCompass ? '' : 'none';
       if (settings.showCompass) {

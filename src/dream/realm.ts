@@ -1,3 +1,4 @@
+import { monuments } from '../districts/monuments';
 import { market } from './market';
 import { groundCover } from './drifts';
 import * as T from 'three';
@@ -7,6 +8,7 @@ import { dreamMaterial, seasons } from './paint';
 import { gardens, type Patch } from './gardens';
 import { skylands } from './skylands';
 import { fauna } from './fauna';
+import { keepers } from '../districts/keepers';
 import { atmosphere } from './atmosphere';
 
 export function dreamRealm(group: T.Group, w: WorldSpec, u: PaintUniforms, grain: T.Texture) {
@@ -22,6 +24,8 @@ export function dreamRealm(group: T.Group, w: WorldSpec, u: PaintUniforms, grain
   gardens(w, add);
   skylands(w, add);
   market(w, add);
+  monuments(w, add);
+  const residents=keepers(group,w,u,mat);
   const life = fauna(group, w, u, mat),
     air = atmosphere(group, w, u);
   let factor = 1;
@@ -34,15 +38,17 @@ export function dreamRealm(group: T.Group, w: WorldSpec, u: PaintUniforms, grain
       air.quality(q);
       cover.quality(q);
     },
-    update(eye: T.Vector3) {
+    update(eye: T.Vector3, hour=12, bell=0) {
       for (const { m, range } of patches) {
         const b = m.geometry.boundingSphere!;
         m.visible = b.center.distanceToSquared(eye) < (range * factor + b.radius) ** 2;
       }
-      life.update(eye, factor);
+      life.update(eye, factor, bell);
+      residents.update(eye,factor,hour,bell);
       cover.update(eye);
     },
     dispose() {
+      residents.dispose();
       life.dispose();
       cover.dispose();
       air.dispose();

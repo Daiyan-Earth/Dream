@@ -1,3 +1,4 @@
+import { Journey } from '../districts/journey';
 import { oilFinish } from '../paint/finish';
 import { contactSegment } from '../paint/meadowLight';
 import { createClearanceIndex } from '../world/clearance';
@@ -37,6 +38,7 @@ export interface HudSnapshot {
   entered: boolean;
   paused: boolean;
   uiHidden: boolean;
+  mapOpen: boolean;
   isPreview: boolean;
   seed: number;
   season: Season;
@@ -213,6 +215,48 @@ export class PaintedValleyEngine {
   private audio = new ValleyAudio();
 
   private world!: WorldSpec;
+  journey!: Journey;
+  private budgetTime = 0;
+  private slowSeconds = 0;
+  private fastSeconds = 0;
+  private qualityScale = 1;
+  mapActor() { return { x:this.traveler.x, z:this.traveler.z, bike:this.bike }; }
+  toggleMap() {
+    this.journey.open=!this.journey.open;
+    this.uiHidden=false;
+    this.setPaused(this.journey.open);
+  }
+  travel(id:number){
+    const destination=this.journey.destination(id);
+    if(!destination)return false;
+    const {x,z,yaw}=destination;
+    if(!this.bikeClear(x,z,yaw))return false;
+    const riding=this.traveler.mode==='bike';
+    const y=this.world.surfaceHeightAt(x,z);
+    this.leaveScenicView();
+    this.stoppingToPark=this.parkBlocked=false;
+    this.traveler={...this.createEmptyTraveler(),x,y,z,yaw,lastSafeX:x,lastSafeY:y,lastSafeZ:z,lastSafeYaw:yaw,mode:riding?'bike':'foot'};
+    const bx=riding?x:x+1.85*Math.cos(yaw),bz=riding?z:z-1.85*Math.sin(yaw);
+    const parking = !id && !riding ? this.world.initialBike : {x:bx,z:bz,y:this.world.surfaceHeightAt(bx,bz),yaw};
+    this.bike={...this.createEmptyBike(),...parking,mounted:riding};
+    this.recenterCamera();
+    if(id) this.camPitch=-.24;
+    this.camCurTarget.set(x,y+1.45,z);
+    this.camCurLook.copy(this.camCurTarget);
+    this.camCurPos.set(x-5*Math.sin(yaw),y+1.2,z-5*Math.cos(yaw));
+    this.camera.position.copy(this.camCurPos);
+    this.currentWonder=null;
+    this.currentLandmarkId=null;
+    this.landmarkBannerTimer=0;
+    this.journey.last=-1;
+    this.journey.timer=0;
+    this.journey.target=id<7?id:null;
+    this.journey.update(this.traveler,0);
+    this.setPaused(false);
+    void this.saveNow();
+    return true;
+  }
+
   private worldVisuals: WorldVisuals | null = null;
   private travelerRig!: TravelerRig;
   private bikeRig!: BicycleRig;
@@ -445,6 +489,7 @@ export class PaintedValleyEngine {
   private loadWorld(seed: number, resetActors: boolean) {
     const cleanSeed = normalizeSeed(seed);
     this.world = generateWorld(cleanSeed);
+    this.journey = new Journey(this.world,this.isPreview);
     if (this.outlines) this.toggleOutlines();
     this.cameraFree = createClearanceIndex(this.world.colliders.filter(c =>
       !/^(bench|fallen_log|fence:)|_rail$/.test(c.label ?? '')));
@@ -600,7 +645,7 @@ export class PaintedValleyEngine {
       this.renderer.setPixelRatio(1);
     } else {
       const cap = q === 'low' ? 1.0 : q === 'high' ? Math.min(window.devicePixelRatio, 2) : Math.min(window.devicePixelRatio, 1.5);
-      this.renderer.setPixelRatio(cap);
+      this.renderer.setPixelRatio(cap * this.qualityScale);
     }
     this.worldVisuals?.updateQuality(q);
     this.renderer.setSize(
@@ -701,6 +746,7 @@ export class PaintedValleyEngine {
       return;
     }
 
+    if (code === 'KeyM' && !e.repeat) { this.toggleMap(); return; }
     if (code === 'Escape' && !e.repeat) {
       this.setPaused(!this.paused);
       return;
@@ -832,6 +878,7 @@ export class PaintedValleyEngine {
 
   setPaused(next: boolean) {
     this.paused = next;
+    if(!next)this.journey.open=false;
     if (next) this.clearInputs();
     this.emitHud();
   }
@@ -935,6 +982,7 @@ export class PaintedValleyEngine {
     this.settings = { ...this.settings, ...partial };
     this.audio.applySettings(this.settings);
     if (partial.quality) {
+      this.slowSeconds=this.fastSeconds=0;this.qualityScale=1;
       this.applyQualityPixelRatio(partial.quality);
     }
     this.emitHud();
@@ -958,6 +1006,7 @@ export class PaintedValleyEngine {
   keepPreviewValley() {
     this.leaveScenicView();
     this.isPreview = false;
+    this.journey.keep();
     this.backupSave = null;
     this.emitHud();
     void this.saveNow();
@@ -968,6 +1017,7 @@ export class PaintedValleyEngine {
     this.isPreview = false;
     if (this.backupSave) {
       this.applySaveGame(this.backupSave);
+      this.journey=new Journey(this.world);
       this.backupSave = null;
     } else {
       this.loadWorld(DEFAULT_SEED, true);
@@ -1323,6 +1373,7 @@ export class PaintedValleyEngine {
       this.landmarkBannerTimer = 0;
     }
     if (this.landmarkBannerTimer > 0) this.landmarkBannerTimer -= dt;
+    if(this.entered && !this.activePreset && this.journey.update(this.traveler,dt))this.audio.wonder();
 
     // 5. Update ambient & living valley animations
     this.livingWorld?.update(
@@ -1676,6 +1727,22 @@ export class PaintedValleyEngine {
     const rawDt = Math.min(0.1, frameTime);
     this.lastTime = now;
 
+    // Require sustained GPU pressure and a longer recovery window. Avoid
+    // reallocating targets on tab switches, software GL or single slow frames.
+    if(!this.isSoftwareGl && this.entered && !this.paused && frameTime < .3){
+      this.budgetTime+=frameTime;
+      this.slowSeconds=frameTime>1/27?this.slowSeconds+frameTime:Math.max(0,this.slowSeconds-frameTime*.4);
+      this.fastSeconds=frameTime<1/52?this.fastSeconds+frameTime:Math.max(0,this.fastSeconds-frameTime*2);
+      if(this.budgetTime>5 && (this.slowSeconds>2.4||this.fastSeconds>9)){
+        const next=clamp(this.qualityScale+(this.slowSeconds>2.4?-.125:.125),.625,1);
+        if(next!==this.qualityScale){
+          this.qualityScale=next;
+          this.applyQualityPixelRatio(this.settings.quality);
+        }
+        this.budgetTime=this.fastSeconds=this.slowSeconds=0;
+      }
+    }
+
     // Read & apply camera orbit/zoom EVERY frame immediately (never trapped behind fixed 60 Hz accumulator!)
     const input = this.readInput();
     this.applyPendingCameraInput(input.orbitDX, input.orbitDY, input.zoomDelta, rawDt);
@@ -1704,7 +1771,7 @@ export class PaintedValleyEngine {
     this.updateCamera(rawDt);
 
     if (this.worldVisuals) {
-      this.worldVisuals.updateView(this.camera);
+      this.worldVisuals.updateView(this.camera,this.env.hour,this.bike.bellTimer);
       this.worldVisuals.skyMesh.position.copy(this.camera.position);
     }
 
@@ -1758,7 +1825,7 @@ export class PaintedValleyEngine {
       contextPrompt = 'B · Ride bicycle';
     }
 
-    const lm = this.currentWonder ?? (this.currentLandmarkId
+    const lm = this.journey.timer>0 ? {name:this.journey.title,subtitle:this.journey.detail} : this.currentWonder ?? (this.currentLandmarkId
       ? this.world.landmarkList.find((l) => l.id === this.currentLandmarkId) ?? null
       : null);
 
@@ -1771,6 +1838,7 @@ export class PaintedValleyEngine {
       entered: this.entered,
       paused: this.paused,
       uiHidden: this.uiHidden,
+      mapOpen:this.journey.open,
       isPreview: this.isPreview,
       seed: this.world.seed,
       season: this.env.season,
@@ -1782,8 +1850,8 @@ export class PaintedValleyEngine {
       mode: this.traveler.mode,
       speed: this.traveler.speed,
       headingDeg,
-      landmarkName: !this.activePreset && this.landmarkBannerTimer > 0 && lm ? lm.name : null,
-      landmarkSubtitle: !this.activePreset && this.landmarkBannerTimer > 0 && lm ? lm.subtitle : null,
+      landmarkName: !this.activePreset && (this.landmarkBannerTimer > 0 || this.journey.timer>0) && lm ? lm.name : null,
+      landmarkSubtitle: !this.activePreset && (this.landmarkBannerTimer > 0 || this.journey.timer>0) && lm ? lm.subtitle : null,
       contextPrompt: this.activePreset ? null : contextPrompt,
       canSit: !this.activePreset && (this.traveler.mode === 'sitting' || nearSeat !== null),
       canMount: !this.activePreset && (this.traveler.mode === 'bike' || nearBike),

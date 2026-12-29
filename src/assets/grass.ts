@@ -1,3 +1,4 @@
+import { pathGLSL } from '../districts/trail';
 import { bendGrass, meadowLight } from '../paint/meadowLight';
 import * as THREE from 'three';
 import type { QualityPreset, WorldSpec } from '../types';
@@ -60,6 +61,7 @@ const vertexShader = /* glsl */ `
   attribute vec2 tile;
   uniform float intensity;
   uniform sampler2D surface, layers;
+  ${pathGLSL}
   uniform float span, seed, side, spacing, nearBand, transition;
   uniform vec2 square, wind;
   uniform float time, strength, snow;
@@ -88,6 +90,11 @@ const vertexShader = /* glsl */ `
     if (fade < 0.02 || distance(square,xz) < 12.1 || max(abs(xz.x),abs(xz.y)) >= span*0.5) return;
     vec2 uv = xz / 768.0 + 0.5;
     float road = textureLod(layers, uv, 0.0).r;
+    if(length(xz)>330.){
+      road=max(road,1.-smoothstep(2.8,3.75,realmPath(xz)));
+      float sector=mod(floor(atan(xz.x,-xz.y)*.95492966+.5)+6.,6.);
+      if(sector==0.||sector==1.||sector==5.)fade*=1.-smoothstep(333.,391.,length(xz));
+    }
     if (road > 0.32) return;
 
     vec2 grid = (xz / span + 0.5) * float(textureSize(surface,0).x - 1);

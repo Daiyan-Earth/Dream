@@ -1,3 +1,4 @@
+import { populate, profile, isles } from '../districts/atlas';
 import { reserveBeds } from '../dream/courts';
 import { layoutDream } from '../dream/layout';
 import { createClearanceIndex } from './clearance';
@@ -25,7 +26,7 @@ import {
 import { clamp, fbm2D, ridgeNoise2D, smoothstep } from './noise';
 import { createStream, normalizeSeed, quantizeHash } from './rng';
 
-const WORLD_SIZE = 768;
+const WORLD_SIZE = 1536;
 const HALF_SIZE = WORLD_SIZE / 2;
 
 function dist2D(ax: number, az: number, bx: number, bz: number): number {
@@ -739,7 +740,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     return val;
   };
 
-  const terrainHeightAt = (x: number, z: number): number => {
+  const valleyHeight = (x: number, z: number): number => {
     const fx = (x - GRID_MIN) * INV_GRID_STEP;
     const fz = (z - GRID_MIN) * INV_GRID_STEP;
     if (fx < 0 || fz < 0 || fx >= GRID_N - 1 || fz >= GRID_N - 1) {
@@ -758,6 +759,24 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     return hx0 + (hx1 - hx0) * tz;
   };
 
+  // The central valley keeps its original samples. The outer districts follow
+  // the same triangles as the visible ground so riders follow the terraces.
+  const step = 880 / 216;
+  const vertex = (x:number,z:number) => {
+    const r = Math.hypot(x,z);
+    if (r >= 438) return profile(x,z,seed);
+    const t = smoothstep(331,438,r);
+    return valleyHeight(x,z)*(1-t)+profile(x,z,seed)*t;
+  };
+  const terrainHeightAt = (x:number,z:number) => {
+    if (x*x+z*z <= 330*330) return valleyHeight(x,z);
+    const a = Math.floor(x/step)*step, b = Math.floor(z/step)*step;
+    const u = (x-a)/step, v = (z-b)/step;
+    const east = vertex(a+step,b), south = vertex(a,b+step);
+    return u+v<=1 ? vertex(a,b)*(1-u-v)+east*u+south*v
+      : vertex(a+step,b+step)*(u+v-1)+east*(1-v)+south*(1-u);
+  };
+
   const jettyHeightAt = (x: number, z: number): number | null => {
     if (x >= pondX + 15.8 && x <= pondX + 32.2 && Math.abs(z - (pondZ + 2)) <= 1.45) {
       return pondWaterY + 0.79;
@@ -766,6 +785,9 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   };
 
   const surfaceHeightAt = (x: number, z: number): number => {
+    for (const island of isles) {
+      if ((x-island.x)**2+(z-island.z)**2 < 27**2) return island.y;
+    }
     const deck = deckHeightAt(x, z);
     const ground = terrainHeightAt(x, z);
     if (deck !== null) return deck;
@@ -922,6 +944,10 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   };
 
   const isWalkableWater = (x: number, z: number): boolean => {
+    for (const island of isles) {
+      const d2=(x-island.x)**2+(z-island.z)**2;
+      if (d2 < 32**2) return d2 < 23**2;
+    }
     if (deckHeightAt(x, z) !== null) return true;
     // Allow walking onto the Reedwater fishing jetty deck.
     if (jettyHeightAt(x, z) !== null) return true;
@@ -1733,6 +1759,9 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   }
   const world = { ...base, dream };
   dream.beds = reserveBeds(world);
+  const outer = populate(world);
+  dream.districts = outer.sites;
+  dream.scenery = outer.scenery;
   return world;
 
 }

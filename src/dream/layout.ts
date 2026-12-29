@@ -1,3 +1,4 @@
+import type { DistrictSite, Scenery } from '../districts/atlas';
 import type { WorldSpec, Vec3, Collider } from '../types';
 import { createClearanceIndex } from '../world/clearance';
 import { createStream } from '../world/rng';
@@ -11,6 +12,8 @@ export interface DreamLayout {
   spring: Vec3;
   wild: Vec3[];
   beds: Vec3[];
+  districts: DistrictSite[];
+  scenery: Scenery[];
 }
 export function layoutDream(w: Omit<WorldSpec, 'dream'>): DreamLayout {
   const rng = createStream(1, w.seed, 'moon gardens');
@@ -101,5 +104,5 @@ export function layoutDream(w: Omit<WorldSpec, 'dream'>): DreamLayout {
     }
   }
   w.colliders.push(...blocks);
-  return { sites, spring, wild, beds: [] };
+  return { sites, spring, wild, beds: [], districts: [], scenery: [] };
 }
