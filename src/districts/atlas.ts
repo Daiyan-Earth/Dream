@@ -1,3 +1,4 @@
+import {portGround,bluffs,ports,buildings} from '../voyage/basin';
 import { features, vaults } from './features';
 import { roadPoint, roadDistance, routes, ring, seatRadius, bearing } from './roads';
 import type { Vec2, WorldSpec } from '../types';
@@ -182,7 +183,7 @@ export function populate(w: WorldSpec) {
         const size = rng.range(0.55, 1.6) * (n === 0 ? 1.35 : 0.87);
         if (
           Math.max(Math.abs(x), Math.abs(z)) > 791 ||
-          pathDistance(x, z) < 9 ||
+          portGround(x,z)||pathDistance(x, z) < 9 ||
           dist(s, { x, z }) < 35 ||
           isles.some((q) => dist(q, { x, z }) < 37) ||
           w.dream.wild.some((q) => dist(q, { x, z }) < 6)
@@ -205,5 +206,17 @@ export function populate(w: WorldSpec) {
     }
   }
   for (const h of w.dream.wild) h.y = w.terrainHeightAt(h.x, h.z);
+  for (const sector of bluffs)
+    for (const { x, z, size } of sector)
+      w.colliders.push({ x, z, kind: 'circle', radius: size, label: 'river bluff' });
+  for (const p of ports) {
+    for (const [d, side] of buildings)
+      w.colliders.push({ ...p.point(d, side), kind: 'circle', radius: 3.7, label: 'harbor house' });
+    for (const k of [-1, 1])
+      w.colliders.push({ ...p.point(26, 7 * k), kind: 'circle', radius: 2.1, label: 'stall' });
+    for (const side of [-30.6, -23.4])
+      for (let d = 41; d <= 49; d += 2)
+        w.colliders.push({ ...p.point(d, side), kind: 'circle', radius: 1.73, label: 'ruin' });
+  }
   return { sites, scenery };
 }

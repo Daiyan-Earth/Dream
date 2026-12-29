@@ -1,3 +1,6 @@
+import { inscriptions } from '../districts/journey';
+import {ports,riverPoint,inlet} from '../voyage/basin';
+import {destinations} from '../voyage/sky';
 import { roadPoint } from '../districts/roads';
 import type { PaintedValleyEngine } from '../game/engine';
 import { realms, isles, ring, axis, district, dist } from '../districts/atlas';
@@ -60,7 +63,20 @@ function chart(engine: PaintedValleyEngine) {
       line +
       '" fill="none" stroke="#352f22" stroke-width="3" opacity=".23"/>';
   }
-  for (const color of ['#80633e', '#fbe8ae']) {
+  const banks = Array.from({ length: 361 }, (_, k) => (k * Math.PI) / 180);
+  const channel = [
+    ...banks.map((a) => riverPoint(a, 16)),
+    ...banks.reverse().map((a) => riverPoint(a, -16 - inlet(a))),
+  ];
+  svg += '<polygon points="' + path(channel) + '" fill="#519bb3"/>';
+  const river = path(Array.from({ length: 361 }, (_, k) => riverPoint((k * Math.PI) / 180)));
+  svg +=
+    '<polyline points="' +
+    river +
+    '" fill="none" stroke="#26617b" stroke-width="29"/><polyline points="' +
+    river +
+    '" fill="none" stroke="#72d4d7" stroke-width="15"/>';
+  for(const color of ['#80633e', '#fbe8ae']) {
     svg +=
       '<g fill="none" stroke="' +
       color +
@@ -73,6 +89,7 @@ function chart(engine: PaintedValleyEngine) {
       svg += '<polyline points="' + path(Array.from({ length: 54 }, (_, k) => roadPoint(i, 350 + 5 * k))) + '"/>';
     svg += '</g>';
   }
+  for(const port of ports)svg+='<circle cx="'+port.entry.x+'" cy="'+port.entry.z+'" r="19" fill="#144157" stroke="#ffeaaa" stroke-width="6"/>';
   for (const rd of w.roads)
     svg += '<polyline points="' + path(rd.points) + '" stroke="#fff1c4" fill="none" stroke-width="6"/>';
   for (const stream of [w.river, w.outlet])
@@ -109,6 +126,11 @@ function chart(engine: PaintedValleyEngine) {
       '" r="13" fill="' +
       (engine.journey.unlocked(s.id) ? '#ffe667' : '#fffefa') +
       '" stroke="#604327" stroke-width="4"/>';
+  }
+  if (player.bridge) {
+    const { origin, end } = player.bridge;
+    svg += '<polyline points="' + path([origin, end]) + '" fill="none" stroke="#fff3ae" stroke-width="10" stroke-dasharray="16 9"/>';
+    svg += '<circle cx="' + end.x + '" cy="' + end.z + '" r="16" fill="#ffe58e" stroke="#34515d" stroke-width="5"/>';
   }
   for (const q of isles)
     svg +=
@@ -152,7 +174,7 @@ export function mountAtlas(root: HTMLElement, engine: PaintedValleyEngine) {
   panel.innerHTML = `<section class="atlas" role="dialog" aria-modal="true" aria-label="World map">
  <div class="atlas-paper">${chart(engine)}</div>
  <div class="atlas-side"><div class="atlas-heading"><span>SEED ${w.seed} · ${j.count} / 7 SEALS</span><button aria-label="Close map" class="atlas-close">×</button></div>
- <h2>Seven Districts</h2><small class="atlas-key">◉ You　○ Seal　◇ Sky island　B Bicycle</small>
+ <h2>Seven Districts</h2><small class="atlas-key">◉ You　○ Seal　● Harbor　◇ Sky island　B Bicycle</small>
  <div class="atlas-list"></div><div class="atlas-info" aria-live="polite"></div><div class="atlas-go"><button>Mark seal</button><button>Travel</button></div>
  <div class="atlas-sky"></div></div></section>`;
   const find = (s: string) => panel.querySelector<HTMLElement>(s)!;
@@ -180,16 +202,29 @@ export function mountAtlas(root: HTMLElement, engine: PaintedValleyEngine) {
     const q = isles.findIndex((s) => s.key === id);
     const sky = find('.atlas-sky');
     sky.replaceChildren();
+    for (const flight of [false, true]) {
+      const b = document.createElement('button');
+      b.textContent = flight ? 'Sky bridge' : 'Harbor';
+      b.title = flight ? destinations(w)[id].name : ports[id].name;
+      b.onclick = () => engine.travelPort(id, flight);
+      sky.append(b);
+    }
+    const note = document.createElement('div');
+    note.textContent = ports[id].name + ' → ' + destinations(w)[id].name;
+    sky.append(note);
+    const memory = document.createElement('small');
+    memory.textContent =
+      'Memories ' +
+      j.echoCount +
+      '/7 · ' +
+      (j.echoes & (1 << id) ? inscriptions[id] : 'Find the crystal in the stone passage behind the market.');
+    sky.append(memory);
     if (q !== -1 && j.unlocked(id)) {
       const up = document.createElement('button');
       up.textContent = '◇ Visit ' + isles[q].name;
       up.onclick = () => engine.travel(7 + q);
       sky.append(up);
-    } else
-      sky.textContent =
-        q === -1
-          ? 'Travel brings your bicycle. Walk through a ring to collect its seal.'
-          : 'Collect this seal to open ' + isles[q].name + '.';
+    }
   }
   realms.forEach((r, id) => {
     const pin = document.createElement('button'),

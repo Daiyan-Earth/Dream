@@ -1,3 +1,4 @@
+import {sculpt,bankSafe,crossing,portGround} from '../voyage/basin';
 import { populate, profile, isles } from '../districts/atlas';
 import { reserveBeds } from '../dream/courts';
 import { layoutDream } from '../dream/layout';
@@ -762,14 +763,25 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   // The central valley keeps its original samples. The outer districts follow
   // the same triangles as the visible ground so riders follow the terraces.
   const step = 880 / 216;
-  const vertex = (x:number,z:number) => {
+  const sampleVertex = (x:number,z:number) => {
     const r = Math.hypot(x,z);
-    if (r >= 438) return profile(x,z,seed);
+    if (r >= 438) return sculpt(x,z,profile(x,z,seed),seed);
+    if (r <= 331) return sculpt(x,z,valleyHeight(x,z),seed);
     const t = smoothstep(331,438,r);
-    return valleyHeight(x,z)*(1-t)+profile(x,z,seed)*t;
+    return sculpt(x,z,valleyHeight(x,z)*(1-t)+profile(x,z,seed)*t,seed);
   };
+  // Multiple terrain probes (wheels, scenery, grass and the mesh) share
+  // identical triangle vertices. Cache them only for this generated world.
+  const heights = new Float64Array(433 * 433).fill(NaN);
+  function vertex(x:number,z:number) {
+    const i = Math.round(x / step), j = Math.round(z / step);
+    if (Math.abs(i)>216 || Math.abs(j)>216) return sampleVertex(x,z);
+    const index = (j + 216) * 433 + i + 216;
+    if (Number.isNaN(heights[index])) heights[index] = sampleVertex(i * step,j * step);
+    return heights[index];
+  }
   const terrainHeightAt = (x:number,z:number) => {
-    if (x*x+z*z <= 330*330) return valleyHeight(x,z);
+    if (x*x+z*z <= 222*222) return valleyHeight(x,z);
     const a = Math.floor(x/step)*step, b = Math.floor(z/step)*step;
     const u = (x-a)/step, v = (z-b)/step;
     const east = vertex(a+step,b), south = vertex(a,b+step);
@@ -788,7 +800,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
     for (const island of isles) {
       if ((x-island.x)**2+(z-island.z)**2 < 27**2) return island.y;
     }
-    const deck = deckHeightAt(x, z);
+    const deck = crossing(x,z)??deckHeightAt(x, z);
     const ground = terrainHeightAt(x, z);
     if (deck !== null) return deck;
     const jetty = jettyHeightAt(x, z);
@@ -948,6 +960,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
       const d2=(x-island.x)**2+(z-island.z)**2;
       if (d2 < 32**2) return d2 < 23**2;
     }
+    if (!bankSafe(x,z))return false;
     if (deckHeightAt(x, z) !== null) return true;
     // Allow walking onto the Reedwater fishing jetty deck.
     if (jettyHeightAt(x, z) !== null) return true;
@@ -1501,6 +1514,7 @@ export function generateWorld(rawSeed: number | string = 2718): WorldSpec {
   };
 
   const tryAddTree = (kind: TreeRecord['kind'], x: number, z: number, minSpacing: number, addCollider: boolean) => {
+    if (portGround(x,z))return false;
     if (Math.abs(x) > HALF_SIZE - 26 || Math.abs(z) > HALF_SIZE - 26) return false;
     if (isInOpeningSightline(x, z)) return false;
     if (!isClearOfRoads(x, z, 2.5)) return false;

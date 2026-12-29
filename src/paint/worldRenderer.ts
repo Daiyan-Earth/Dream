@@ -1,3 +1,4 @@
+import {riverMesh} from '../voyage/ports';
 import { realms } from '../districts/atlas';
 import { dreamRealm } from '../dream/realm';
 import { buildVegetation } from '../assets/vegetation';
@@ -611,6 +612,7 @@ export function buildWorldVisuals(
 
   // 3. WATER: RIVER, POND, OUTLET, ANIMATED WATERFALL & LILY PADS
   const waterMat = track(createPaintedWaterMaterial(textures.brushGrain, uniforms));
+  group.add(new THREE.Mesh(track(riverMesh()),waterMat));
   waterMat.uniforms.uBridgeX.value = world.bridges[0].x;
   waterMat.uniforms.uBridgeZ.value = world.bridges[0].z;
   waterMat.uniforms.uFallX.value = world.waterfall.x;

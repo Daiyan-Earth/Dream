@@ -1,3 +1,6 @@
+import {Cruise,ports,local,nearPort,dockAt,berth,distance,channel,type Port} from '../voyage/basin';
+import {Skywalk} from '../voyage/sky';
+import {Fleet} from '../voyage/vessel';
 import {districtLight} from '../districts/light';
 import { Journey } from '../districts/journey';
 import { oilFinish } from '../paint/finish';
@@ -54,6 +57,7 @@ export interface HudSnapshot {
   landmarkName: string | null;
   landmarkSubtitle: string | null;
   contextPrompt: string | null;
+  harborAction?: string|null;
   canSit: boolean;
   canMount: boolean;
   canRingBell: boolean;
@@ -221,43 +225,154 @@ export class PaintedValleyEngine {
   private slowSeconds = 0;
   private fastSeconds = 0;
   private qualityScale = 1;
-  mapActor() { return { x:this.traveler.x, z:this.traveler.z, bike:this.bike }; }
+  mapActor() {
+    return { x: this.traveler.x, z: this.traveler.z, bike: this.bike, bridge: this.walk };
+  }
   toggleMap() {
-    this.journey.open=!this.journey.open;
-    this.uiHidden=false;
+    this.journey.open = !this.journey.open;
+    this.uiHidden = false;
     this.setPaused(this.journey.open);
   }
-  travel(id:number){
-    const destination=this.journey.destination(id);
-    if(!destination)return false;
-    const {x,z,yaw}=destination;
-    if(!this.bikeClear(x,z,yaw))return false;
-    const riding=this.traveler.mode==='bike';
-    const y=this.world.surfaceHeightAt(x,z);
-    this.leaveScenicView();
-    this.stoppingToPark=this.parkBlocked=false;
-    this.traveler={...this.createEmptyTraveler(),x,y,z,yaw,lastSafeX:x,lastSafeY:y,lastSafeZ:z,lastSafeYaw:yaw,mode:riding?'bike':'foot'};
-    const bx=riding?x:x+1.85*Math.cos(yaw),bz=riding?z:z-1.85*Math.sin(yaw);
-    const parking = !id && !riding ? this.world.initialBike : {x:bx,z:bz,y:this.world.surfaceHeightAt(bx,bz),yaw};
-    this.bike={...this.createEmptyBike(),...parking,mounted:riding};
+  private fleet!: Fleet;
+  private cruise?: Cruise;
+  private walk?: Skywalk;
+  private departure?: Port;
+  private offGround() {
+    return !!(this.cruise || this.walk);
+  }
+  private endTrip() {
+    this.fleet?.bridge();
+    this.walk = undefined;
+    this.cruise = undefined;
+    this.departure = undefined;
+  }
+  private harborAction() {
+    if (this.cruise) return dockAt(this.cruise.angle) ? 'Land' : null;
+    if (this.walk) return 'Descend';
+    if (this.traveler.mode !== 'foot') return null;
+    const p = nearPort(this.traveler),
+      q = local(p, this.traveler.x, this.traveler.z);
+    if (q.out <= 22 && q.out >= 8 && Math.abs(q.side) < 3.2) return 'Board';
+    if (distance(p.lift, this.traveler) < 3.5) return 'Ascend';
+    return null;
+  }
+  travelPort(id: number, sky = false) {
+    const port = ports[id];
+    if (!port) return false;
+    const q = sky ? { ...port.lift, yaw: port.a * -1 } : berth(port);
+    this.endTrip();
+    this.placeTraveler(q, false, null);
+    if (sky) this.startTrip(port, true);
+    return true;
+  }
+  private startTrip(p: Port, sky: boolean) {
+    this.departure = p;
+    const t = this.traveler;
+    t.vx = t.vz = t.speed = t.stridePhase = 0;
+    this.journey.target = null;
+    if (sky) {
+      const walk = (this.walk = new Skywalk(this.world, p.id));
+      this.fleet.bridge(walk);
+      Object.assign(t, walk.at(0), { mode: 'sky', yaw: walk.yaw });
+      this.audio.wonder();
+    } else {
+      this.cruise = new Cruise(p.a);
+      Object.assign(t, this.cruise.step(0, 0, 0), { mode: 'boat' });
+    }
     this.recenterCamera();
-    if(id) this.camPitch=[0,-.15,.025,-.175,-.095,-.12,-.09,-.24,-.24][id];
-    this.camCurTarget.set(x,y+1.45,z);
+    this.camPitch = sky ? 0.04 : 0.11;
+    this.camDist = sky ? 6 : 7;
+    this.camCurTarget.set(t.x, t.y + 1.45, t.z);
+    this.camCurPos.set(t.x - 5 * Math.sin(t.yaw), t.y + 3, t.z - 5 * Math.cos(t.yaw));
     this.camCurLook.copy(this.camCurTarget);
-    this.camCurPos.set(x-5*Math.sin(yaw),y+1.2,z-5*Math.cos(yaw));
+    this.journey.title = sky ? this.walk!.end.name : 'The Silver Current';
+    this.journey.detail = sky ? 'Follow the floating bridge' : 'W/S sail · A/D steer · Space brake';
+    this.journey.timer = 3.4;
+    this.emitHud();
+  }
+  private stepTrip(dt: number, input: InputState) {
+    const t = this.traveler;
+    if (this.cruise) {
+      const old = t.yaw;
+      Object.assign(t, this.cruise.step(dt, input.forward, input.right, input.brake));
+      this.camYaw += Math.atan2(Math.sin(t.yaw - old), Math.cos(t.yaw - old));
+      t.stridePhase += dt * t.speed * 0.44;
+      const port = dockAt(this.cruise.angle);
+      if (port) this.departure = port;
+    } else if (this.walk) {
+      const length = Math.max(1, Math.hypot(input.right, input.forward)),
+        s = (dt * (input.run ? 18 : 9)) / length;
+      const dx = s * (Math.cos(this.camYaw) * input.right - Math.sin(this.camYaw) * input.forward);
+      const dz = -s * (Math.sin(this.camYaw) * input.right + Math.cos(this.camYaw) * input.forward);
+      const next = this.walk.move(t, dx, dz);
+      t.speed = Math.min(5, distance(t, next) / dt);
+      if (t.speed > 0.1) t.yaw = Math.atan2(dx, dz);
+      t.stridePhase += t.speed * dt * 2.35;
+      Object.assign(t, next);
+    }
+  }
+  routeHint() {
+    if (this.walk) {
+      const remaining = Math.round(this.walk.length - this.walk.progress(this.traveler) - this.walk.end.r);
+      return this.walk.end.name + (remaining > 0 ? ' · ' + remaining + ' m' : ' · Arrived');
+    }
+    if (this.cruise) {
+      const a = this.cruise.angle,
+        sign = this.cruise.speed < 0 ? -1 : 1;
+      const gap = (p: Port) => ((p.a - a) * sign + Math.PI * 2) % (Math.PI * 2);
+      const stop = dockAt(a);
+      return stop ? stop.name : 'Next · ' + ports.reduce((l, r) => (gap(l) < gap(r) ? l : r)).name;
+    }
+    const p = nearPort(this.traveler);
+    return distance(this.traveler, p.lift) < 42 ? p.name : null;
+  }
+  travel(id: number) {
+    const destination = this.journey.destination(id);
+    if (!destination) return false;
+    const { x, z, yaw } = destination;
+    if (!this.bikeClear(x, z, yaw)) return false;
+    this.endTrip();
+    this.placeTraveler(destination, this.traveler.mode === 'bike', id);
+    return true;
+  }
+  private placeTraveler({ x, z, yaw }: { x: number; z: number; yaw: number }, riding: boolean, id: number | null) {
+    const y = this.world.surfaceHeightAt(x, z);
+    this.leaveScenicView();
+    this.stoppingToPark = this.parkBlocked = false;
+    this.traveler = {
+      ...this.createEmptyTraveler(),
+      x,
+      y,
+      z,
+      yaw,
+      lastSafeX: x,
+      lastSafeY: y,
+      lastSafeZ: z,
+      lastSafeYaw: yaw,
+      mode: riding ? 'bike' : 'foot',
+    };
+    const bx = riding ? x : x + 1.85 * Math.cos(yaw),
+      bz = riding ? z : z - 1.85 * Math.sin(yaw);
+    const parking =
+      id === 0 && !riding ? this.world.initialBike : { x: bx, z: bz, y: this.world.surfaceHeightAt(bx, bz), yaw };
+    this.bike = { ...this.createEmptyBike(), ...parking, mounted: riding };
+    this.recenterCamera();
+    if (id) this.camPitch = [0, -0.15, 0.025, -0.175, -0.095, -0.12, -0.09, -0.24, -0.24][id];
+    this.camCurTarget.set(x, y + 1.45, z);
+    this.camCurLook.copy(this.camCurTarget);
+    this.camCurPos.set(x - 5 * Math.sin(yaw), y + 1.2, z - 5 * Math.cos(yaw));
     this.camera.position.copy(this.camCurPos);
-    this.currentWonder=null;
-    this.currentLandmarkId=null;
-    this.landmarkBannerTimer=0;
-    this.journey.last=-1;
-    this.journey.timer=0;
-    this.journey.target=id<7?id:null;
-    this.journey.update(this.traveler,0);
+    this.currentWonder = null;
+    this.currentLandmarkId = null;
+    this.landmarkBannerTimer = 0;
+    this.journey.last = -1;
+    this.journey.timer = 0;
+    this.journey.target = id !== null && id < 7 ? id : null;
+    this.journey.update(this.traveler, 0);
     this.setPaused(false);
     void this.saveNow();
     return true;
   }
-
   private worldVisuals: WorldVisuals | null = null;
   private travelerRig!: TravelerRig;
   private bikeRig!: BicycleRig;
@@ -403,6 +518,7 @@ export class PaintedValleyEngine {
     this.lighting = computeLightingState(this.env.season, this.env.hour, this.env.weather, false);
 
     // Reusable hero rigs
+    this.fleet=new Fleet(this.scene,this.uniforms,this.textures.brushGrain);
     this.travelerRig = createTravelerRig(this.textures, this.uniforms);
     this.scene.add(this.travelerRig.group);
     this.bikeRig = createBicycleRig(this.textures, this.uniforms);
@@ -488,6 +604,7 @@ export class PaintedValleyEngine {
   }
 
   private loadWorld(seed: number, resetActors: boolean) {
+    this.endTrip();
     const cleanSeed = normalizeSeed(seed);
     this.world = generateWorld(cleanSeed);
     this.journey = new Journey(this.world,this.isPreview);
@@ -558,6 +675,7 @@ export class PaintedValleyEngine {
   }
 
   private applySaveGame(save: SaveGame) {
+    this.endTrip();
     this.leaveScenicView();
     this.settings = { ...DEFAULT_SETTINGS, ...save.settings };
     this.applyQualityPixelRatio(this.settings.quality);
@@ -1031,6 +1149,7 @@ export class PaintedValleyEngine {
   }
 
   returnToSafePath() {
+    if(this.departure){this.travelPort(this.departure.id);return;}
     this.traveler.mode = 'foot';
     this.traveler.seatId = null;
     const safeOk = this.isPositionClear(this.traveler.lastSafeX, this.traveler.lastSafeZ);
@@ -1053,6 +1172,7 @@ export class PaintedValleyEngine {
   }
 
   bringBikeToPath() {
+    if(this.offGround())return;
     const rightX = Math.cos(this.traveler.yaw);
     const rightZ = -Math.sin(this.traveler.yaw);
     const fwdX = Math.sin(this.traveler.yaw);
@@ -1081,6 +1201,12 @@ export class PaintedValleyEngine {
   }
 
   triggerSitOrStand() {
+    if(this.activePreset||this.paused)return;
+    const action=this.harborAction();
+    if(action==='Land')return this.travelPort(dockAt(this.cruise!.angle)!.id);
+    if(action==='Descend')return this.travelPort(this.departure!.id);
+    if(action)return this.startTrip(nearPort(this.traveler),action==='Ascend');
+    if(this.offGround())return;
     this.audio.unlock(this.settings);
     if (this.traveler.mode === 'sitting') {
       const seat = this.world.seats.find((s) => s.id === this.traveler.seatId);
@@ -1123,6 +1249,7 @@ export class PaintedValleyEngine {
   }
 
   triggerMountOrDismount() {
+    if(this.offGround())return;
     this.audio.unlock(this.settings);
     if (this.traveler.mode === 'bike') {
       if (Math.abs(this.bike.speed) > 0.25) {
@@ -1294,6 +1421,8 @@ export class PaintedValleyEngine {
     if (this.manualOrbitTimer > 0) this.manualOrbitTimer = Math.max(0, this.manualOrbitTimer - dt);
   }
 
+  private precipitation = 0;
+  private squall = 0;
   private stepSimulation(dt: number, input: InputState) {
     if (this.paused) return;
     // 1. Advance environment clock & season colors
@@ -1303,10 +1432,20 @@ export class PaintedValleyEngine {
       this.worldVisuals?.updateSeasonColors(this.env.season);
     }
 
+    // A brief tide of luminous rain passes along the river every few minutes.
+    const bankHere = channel(this.traveler.x, this.traveler.z);
+    const pulse = Math.max(0, 1 - Math.abs(this.env.elapsed % 210 - 161) / 16);
+    const proximity = bankHere && !this.walk ? clamp((55 + bankHere.depth) / 30, 0, 1) : 0;
+    const gust = this.activePreset ? 0 : pulse * proximity;
+    this.squall += (gust - this.squall) * (1 - Math.exp(-dt));
+    const wet = this.env.weather === 'shower' || this.env.weather === 'snow';
+    this.precipitation += ((wet ? 1 : this.squall) - this.precipitation) * (1 - Math.exp(-dt * 1.4));
+
     // 3. Movement by active travel mode
     if (this.activePreset && (Math.abs(input.forward)+Math.abs(input.right)>0.1)) this.recenterCamera();
     if (this.entered && !this.activePreset) {
-      if (this.traveler.mode === 'sitting') {
+      if(this.offGround())this.stepTrip(dt,input);
+      else if (this.traveler.mode === 'sitting') {
         // Movement input cleanly stands up!
         if (Math.abs(input.forward) > 0.35 || Math.abs(input.right) > 0.35) {
           this.triggerSitOrStand();
@@ -1319,7 +1458,7 @@ export class PaintedValleyEngine {
     }
 
     // Update ambient safe point when standing safely on road or dry flat ground
-    if (this.traveler.mode !== 'sitting') {
+    if (!this.offGround() && this.traveler.mode !== 'sitting') {
       const roadF = this.world.roadInfoAt(this.traveler.x, this.traveler.z).factor;
       const water = this.world.riverInfoAt(this.traveler.x, this.traveler.z);
       if ((roadF > 0.35 || !water.inWater) && this.isPositionClear(this.traveler.x, this.traveler.z)) {
@@ -1374,7 +1513,8 @@ export class PaintedValleyEngine {
       this.landmarkBannerTimer = 0;
     }
     if (this.landmarkBannerTimer > 0) this.landmarkBannerTimer -= dt;
-    if(this.entered && !this.activePreset && this.journey.update(this.traveler,dt))this.audio.wonder();
+    if(this.offGround())this.journey.timer=Math.max(0,this.journey.timer-dt);
+    else if(this.entered && !this.activePreset && this.journey.update(this.traveler,dt))this.audio.wonder();
 
     // 5. Update ambient & living valley animations
     this.livingWorld?.update(
@@ -1382,7 +1522,7 @@ export class PaintedValleyEngine {
       this.env.elapsed,
       this.env.hour,
       this.env.season,
-      this.env.weather,
+      this.squall > 0.25 ? (this.env.season === 'winter' ? 'snow' : 'shower') : this.env.weather,
       this.activePreset ? this.camera.position.x : this.traveler.x,
       this.activePreset ? this.camera.position.y : this.traveler.y,
       this.activePreset ? this.camera.position.z : this.traveler.z,
@@ -1405,7 +1545,8 @@ export class PaintedValleyEngine {
     }
 
     // 6. Spatial Web Audio
-    const riverDist = this.world.riverInfoAt(this.traveler.x, this.traveler.z).distToEdge;
+    const bank=bankHere;
+    const riverDist = this.walk?Infinity:Math.min(bank?-bank.depth-16:Infinity,this.world.riverInfoAt(this.traveler.x, this.traveler.z).distToEdge);
     this.audio.updateSpatial(
       dt,
       riverDist,
@@ -1414,6 +1555,7 @@ export class PaintedValleyEngine {
       this.traveler.speed,
       this.traveler.mode === 'foot' && this.traveler.speed > 0.35,
       waterfallDistance, this.env.daylight, this.env.season === 'winter',
+      !!this.cruise, this.uniforms.uRainAmount.value,
     );
 
     // 7. Periodic autosave
@@ -1598,10 +1740,20 @@ export class PaintedValleyEngine {
     u.uSkyZenith.value.copy(this.lighting.skyZenith);
     u.uSkyHorizon.value.copy(this.lighting.skyHorizon);
     u.uDaylight.value = this.lighting.daylight;
-    u.uRainAmount.value = this.env.weather === 'shower' || this.env.weather === 'snow' ? 1 : 0;
+    u.uRainAmount.value = this.precipitation;
     u.uLanternLevel.value = this.lighting.lanternLevel;
     u.uAuroraIntensity.value = this.lighting.auroraIntensity;
     if(!this.activePreset)districtLight(u,this.traveler.x,this.traveler.z);
+    if (this.squall > 0.001) {
+      const tide = this.squall;
+      u.uSunIntensity.value *= 1 - tide * 0.53;
+      u.uFogDensity.value *= 1 + tide * 1.25;
+      u.uSkyZenith.value.multiplyScalar(1 - tide * 0.65);
+      u.uFogColor.value.g += tide * 0.1;
+      u.uSkyHorizon.value.b += tide * 0.19;
+      u.uWindStrength.value += tide * 0.7;
+      u.uAuroraIntensity.value = Math.max(u.uAuroraIntensity.value, tide * 0.95);
+    }
     const sinY = Math.sin(this.traveler.yaw);
     const cosY = Math.cos(this.traveler.yaw);
     const lanternX = this.traveler.x - cosY * 0.26 + sinY * 0.34;
@@ -1655,7 +1807,7 @@ export class PaintedValleyEngine {
     // Keep camera above terrain; when tilting upward past ground level, raise the look
     // point by the exact clamped offset so the true pitch angle sweeps smoothly all the
     // way to the sky zenith without stalling or clipping through the traveler at -85°.
-    const groundAtCam = this.world.surfaceHeightAt(idealX, idealZ);
+    const groundAtCam = this.offGround()?this.traveler.y-.32:this.world.surfaceHeightAt(idealX, idealZ);
     const zenithClearBlend = clamp((-this.camPitch - 0.85) / 0.5, 0, 1);
     const minCamY = Math.max(groundAtCam + 0.65, this.traveler.y + 1.95 * zenithClearBlend);
     const clampedLift = Math.max(0, minCamY - idealY);
@@ -1676,7 +1828,7 @@ export class PaintedValleyEngine {
     this.camera.position.copy(this.camCurPos);
     // Keep the damped orbit intact so it recovers after passing a trunk or wall.
     const length = this.camCurLook.distanceTo(this.camCurPos);
-    for (let d = 0.35; d < length; d += 0.16) {
+    for (let d = 0.35; !this.offGround() && d < length; d += 0.16) {
       const q = this._v3.lerpVectors(this.camCurLook, this.camCurPos, d / length);
       if (!this.cameraFree(q.x, q.z, 0.23) || q.y < this.world.surfaceHeightAt(q.x, q.z) + 0.25) {
         this.camera.position.lerpVectors(this.camCurLook, this.camCurPos, Math.max(0.25, d - 0.2) / length);
@@ -1770,6 +1922,7 @@ export class PaintedValleyEngine {
       this.bike.pitch,
     );
     this.bikeRig.updateVisual(this.bike, this.lighting.lanternLevel);
+    this.fleet.update(this.traveler,this.env.elapsed);
     this.updateCamera(rawDt);
 
     if (this.worldVisuals) {
@@ -1827,6 +1980,17 @@ export class PaintedValleyEngine {
       contextPrompt = 'B · Ride bicycle';
     }
 
+    const harborAction = this.harborAction();
+    if (harborAction)
+      contextPrompt =
+        'E · ' +
+        {
+          Board: 'Board boat',
+          Land: 'Land at ' + this.routeHint(),
+          Ascend: 'Take sky lift',
+          Descend: 'Return to harbor',
+        }[harborAction];
+    else if (this.cruise) contextPrompt = 'W/S · Sail   A/D · Steer   Space · Brake';
     const lm = this.journey.timer>0 ? {name:this.journey.title,subtitle:this.journey.detail} : this.currentWonder ?? (this.currentLandmarkId
       ? this.world.landmarkList.find((l) => l.id === this.currentLandmarkId) ?? null
       : null);
@@ -1855,7 +2019,8 @@ export class PaintedValleyEngine {
       landmarkName: !this.activePreset && (this.landmarkBannerTimer > 0 || this.journey.timer>0) && lm ? lm.name : null,
       landmarkSubtitle: !this.activePreset && (this.landmarkBannerTimer > 0 || this.journey.timer>0) && lm ? lm.subtitle : null,
       contextPrompt: this.activePreset ? null : contextPrompt,
-      canSit: !this.activePreset && (this.traveler.mode === 'sitting' || nearSeat !== null),
+      harborAction,
+      canSit: !this.activePreset && (!!harborAction||this.traveler.mode === 'sitting' || nearSeat !== null),
       canMount: !this.activePreset && (this.traveler.mode === 'bike' || nearBike),
       canRingBell: !this.activePreset && this.traveler.mode === 'bike',
       storageWarning: this.storageWarning,
@@ -1868,27 +2033,48 @@ export class PaintedValleyEngine {
 
   async saveNow(): Promise<boolean> {
     if (this.isPreview || this.activePreset) return false;
+    // A transient layer resumes safely on the last visited quay.
+    const dock=this.departure?berth(this.departure):null;
+    const saved = dock
+      ? {
+          ...this.traveler,
+          ...dock,
+          y: this.world.surfaceHeightAt(dock.x, dock.z),
+          mode: 'foot' as const,
+          lastSafeX: dock.x,
+          lastSafeZ: dock.z,
+          lastSafeYaw: dock.yaw,
+          lastSafeY: this.world.surfaceHeightAt(dock.x, dock.z),
+        }
+      : this.traveler;
+    const parking = dock
+      ? {
+          x: dock.x + 1.85 * Math.cos(dock.yaw),
+          z: dock.z - 1.85 * Math.sin(dock.yaw),
+          yaw: dock.yaw,
+        }
+      : this.bike;
     const save: SaveGame = {
       schemaVersion: SAVE_SCHEMA_VERSION,
       generatorVersion: GENERATOR_VERSION,
       seed: this.world.seed,
       traveler: {
-        x: this.traveler.x,
-        y: this.traveler.y,
-        z: this.traveler.z,
-        yaw: this.traveler.yaw,
-        mode: this.traveler.mode,
-        seatId: this.traveler.seatId,
-        lastSafeX: this.traveler.lastSafeX,
-        lastSafeY: this.traveler.lastSafeY,
-        lastSafeZ: this.traveler.lastSafeZ,
-        lastSafeYaw: this.traveler.lastSafeYaw,
+        x: saved.x,
+        y: saved.y,
+        z: saved.z,
+        yaw: saved.yaw,
+        mode: saved.mode,
+        seatId: saved.seatId,
+        lastSafeX: saved.lastSafeX,
+        lastSafeY: saved.lastSafeY,
+        lastSafeZ: saved.lastSafeZ,
+        lastSafeYaw: saved.lastSafeYaw,
       },
       bike: {
-        x: this.bike.x,
-        y: this.bike.y,
-        z: this.bike.z,
-        yaw: this.bike.yaw,
+        x: parking.x,
+        y: dock ? this.world.surfaceHeightAt(parking.x, parking.z) : this.bike.y,
+        z: parking.z,
+        yaw: parking.yaw,
       },
       environment: {
         season: this.env.season,
@@ -1932,6 +2118,7 @@ export class PaintedValleyEngine {
 
     this.worldVisuals?.dispose();
     this.livingWorld?.dispose();
+    this.fleet.dispose();
     this.travelerRig.dispose();
     this.bikeRig.dispose();
     this.textures.dispose();

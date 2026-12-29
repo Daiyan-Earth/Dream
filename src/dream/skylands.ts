@@ -1,3 +1,4 @@
+import {destinations} from "../voyage/sky";
 import type { WorldSpec } from '../types';
 import { createStream } from '../world/rng';
 import { crystal, willow, type Patch } from './gardens';
@@ -105,6 +106,17 @@ export function skylands(w: WorldSpec, add: Patch) {
     } else if (k === 2) willow(p, x, top, z, s * 0.108, 1, r);
     else crystal(p, x, top, z, s * 0.98, k);
     add(p, 'island-' + k);
+  }
+  for (const [i, q] of destinations(w).entries()) {
+    if (i === 2 || i === 5) continue;
+    const deck = new Paint();
+    deck.put('pillar', q.x, q.y - 0.29, q.z, q.r, 0.58, q.r, sea);
+    deck.put('hoop', q.x, q.y + 0.02, q.z, q.r, q.r, 0.38, brass, 0.62, 0, Math.PI / 2);
+    if (i === 3) {
+      deck.put('tip', q.x, q.y - 6, q.z, 9, 12, 9, 0x434764, 0, 0, Math.PI);
+      turret(deck, q.x, q.y, q.z, 1.2, 2);
+    }
+    add(deck, 'sky-floor/' + i);
   }
   island(a.x, 29, a.z - 10, 12, 0);
   island(a.x - 25, 39, a.z - 21, 4.3, 3);

@@ -104,6 +104,19 @@ export function createBicycleRig(
   const rackPlatform = new THREE.Mesh(track(new THREE.BoxGeometry(0.15, 0.018, 0.34)), rimMat);
   rackPlatform.position.set(0, 0.78, -0.56);
   bodyTilt.add(rackPlatform);
+  for (const side of [-1, 1]) {
+    const bag = new THREE.Mesh(track(new THREE.BoxGeometry(0.145, 0.28, 0.29)), leatherMat);
+    bag.position.set(side * 0.15, 0.61, -0.58);
+    const flap = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.11, 0.31)), blanketMat);
+    flap.position.set(side * 0.15, 0.71, -0.58);
+    const clasp = new THREE.Mesh(track(new THREE.BoxGeometry(0.048, 0.054, 0.023)), brassMat);
+    clasp.position.set(side * 0.15, 0.67, -0.738);
+    bodyTilt.add(bag, flap, clasp);
+  }
+  const tailMat = makeMat(0xc4281a, 0xff3210, 0.18);
+  const tailLamp = new THREE.Mesh(track(new THREE.SphereGeometry(0.043, 10, 7)), tailMat);
+  tailLamp.position.set(0, 0.75, -0.74);
+  bodyTilt.add(tailLamp);
 
   // Sculpted Brooks-style leather touring saddle via ExtrudeGeometry
   const saddleShape = new THREE.Shape();
@@ -320,6 +333,7 @@ export function createBicycleRig(
     crankPivot.rotation.x = state.pedalAngle;
     for (const pedal of pedals) pedal.rotation.x = -state.pedalAngle;
 
+    tailMat.uniforms.uEmissiveNight.value = state.mounted && state.braking ? 2.8 : 0.18 + lanternLevel;
     lampLens.visible = true;
     lampMat.uniforms.uEmissiveNight.value = lanternLevel > 0.08 ? 0.95 : 0.05;
 

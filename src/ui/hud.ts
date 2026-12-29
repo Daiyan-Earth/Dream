@@ -545,6 +545,8 @@ export class PaintedValleyHud {
       tbl.className = 'pv-keys-table';
       const rows = [
         ['Enter / Space', 'Enter the valley from opening view'],
+        ['M · Harbor / Sky bridge','Choose a district. E boards or lands at a quay and calls the sky lift.'],
+        ['W/S · A/D · Space','Sail either way, steer across the river and brake.'],
         ['WASD / Arrows', 'Walk, or pedal and steer bicycle'],
         ['Shift', 'Run (hold or toggle in Graphics)'],
         ['Space', 'Brake bicycle cleanly to a stop'],
@@ -850,7 +852,7 @@ export class PaintedValleyHud {
 
     if(b.district){
       b.district.hidden=!!snap.activePreset||!settings.showCompass;
-      b.district.textContent=this.engine.journey.guide(this.engine.mapActor(),snap.headingDeg);
+      b.district.textContent=this.engine.routeHint()??this.engine.journey.guide(this.engine.mapActor(),snap.headingDeg);
     }
     if (b.compass) {
       b.compass.style.display = settings.showCompass ? '' : 'none';
@@ -876,11 +878,11 @@ export class PaintedValleyHud {
         b.prompt.style.display = 'none';
       }
     }
-    if (b.touchRunBtn) b.touchRunBtn.style.display = !snap.activePreset && snap.mode === 'foot' ? '' : 'none';
-    if (b.touchBrakeBtn) b.touchBrakeBtn.style.display = snap.canRingBell ? '' : 'none';
+    if (b.touchRunBtn) b.touchRunBtn.style.display = !snap.activePreset && (snap.mode === 'foot'||snap.mode==='sky') ? '' : 'none';
+    if (b.touchBrakeBtn) b.touchBrakeBtn.style.display = snap.mode==='boat'||snap.canRingBell ? '' : 'none';
     if (b.touchSitBtn) {
       b.touchSitBtn.style.display = snap.canSit ? '' : 'none';
-      b.touchSitBtn.textContent = snap.mode === 'sitting' ? 'Stand' : 'Sit';
+      b.touchSitBtn.textContent = snap.harborAction??(snap.mode === 'sitting' ? 'Stand' : 'Sit');
     }
     if (b.touchMountBtn) {
       b.touchMountBtn.style.display = snap.canMount ? '' : 'none';

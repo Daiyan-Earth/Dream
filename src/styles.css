@@ -626,3 +626,14 @@ details.pv-preview-playing { padding: 7px 12px; font-size: 0.78rem; }
  .atlas-info {padding-top:5px;gap:2px}
  .atlas-info p {font-size:13px}
 }
+.atlas-sky{display:grid;grid-template-columns:1fr 1fr;gap:5px}.atlas-sky button{padding:8px 3px}.atlas-sky div,.atlas-sky button:nth-of-type(3){grid-column:1/-1;text-align:center}
+.atlas-sky small {grid-column:1/-1;font-size:12px;line-height:1.32}
+@media (min-width:761px) {
+ .atlas-side {max-height:calc(100dvh - 26px);overflow-y:auto}
+ .atlas {max-height:calc(100dvh - 24px)}
+}
+@media (max-height:500px) and (min-width:580px) and (max-width:760px) {
+ .atlas {grid-template-columns:minmax(0,1fr) 295px;width:100%}
+ .atlas-side {max-height:calc(100dvh - 20px);overflow-y:auto}
+ .atlas .atlas-close {position:static}
+}
