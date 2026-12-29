@@ -320,6 +320,7 @@ export function createPaintedTerrainMaterial(
         }
 
         float radiusWorld=length(p);
+        vec3 luminous=vec3(0.);
         if(radiusWorld>330.){
           float margin=smoothstep(330.,407.,radiusWorld);
           float stripe=sin(vWorldPos.y*1.58+brush.g*4.5);
@@ -329,7 +330,47 @@ export function createPaintedTerrainMaterial(
           float lane=1.-smoothstep(2.45,3.45,track+fleck.r*.55);
           float rut=1.-smoothstep(.12,.36,abs(track-1.04));
           vec3 trail=mix(uRoadMid, uRoadTrack, rut*.7)*(.83+.29*brush.g);
-          ground=mix(ground,mix(land,trail,lane),margin);
+          float sector=atan(p.x,-p.y)*.95492966;
+          float zone=mod(floor(sector+.5)+6.,6.);
+          float edge=1.-smoothstep(.39,.50,abs(fract(sector+.5)-.5));
+          vec3 original=land,oldTrail=trail;
+          if(zone<.5){
+            // Wind-scoured blue ice and silver seams.
+            float seam=1.-smoothstep(.008,.074,abs(sin(p.x*.61+p.y*.29+bFar.r*3.+bMid.r)));
+            trail=mix(vec3(.056,.39,.58),vec3(.57,.88,1.),seam+brush.b*.42);
+            land=mix(vec3(.05,.22,.47),land,smoothstep(-.2,.66,N.y-.35*brush.r));
+          }else if(zone<1.5){
+            float wind=sin(3.3*p.x+1.63*p.y+bFar.b*8.);
+            land=mix(vec3(.57,.164,.058),vec3(1.,.575,.21),.35+.49*wide.b+.09*wind-.27*slope);
+            trail=mix(vec3(.77,.37,.118),vec3(1.,.75,.39),.78-.61*rut);
+          }else if(zone<2.5){
+            vec2 tile=vec2(radiusWorld*.91,track*.86);
+            float grout=min(abs(fract(tile.x)-.5),abs(fract(tile.y+floor(tile.x+.5)*.5)-.5));
+            trail=mix(vec3(.07,.12,.08),vec3(.37,.46,.36),smoothstep(.0,.068,grout+fleck.g*.032));
+            land*=vec3(.28,.75,.68);
+          }else if(zone<3.5){
+            float petals=smoothstep(.56,.72,stroke.r*.54+fleck.g*.63);
+            trail=mix(vec3(.49,.20,.17),vec3(1.,.54,.65),petals+.35*wide.g);
+            land=mix(land,vec3(.89,.28,.54),petals);
+            trail*=.71+.37*smoothstep(.27,.61,bFar.g+.21*sin(radiusWorld*.64+bMid.r));
+          }else if(zone<4.5){
+            float wave=sin(2.71*p.y+2.5*sin(p.x*.42+uTime*.71)+uTime*1.5+brush.g*5.);
+            vec3 pool=mix(vec3(.012,.057,.19),vec3(.02,.63,.61),.17+.24*bFar.b+.08*wave);
+            float water=1.-smoothstep(22.,23.5,vWorldPos.y);
+            land=mix(land,pool,water);
+            float plank=mix(radiusWorld,atan(p.x,-p.y)*536.,step(abs(radiusWorld-536.),track+.01));
+            float joint=abs(fract(plank*1.98)-.5);
+            trail=mix(vec3(.067,.035,.09),vec3(.46,.21,.147),smoothstep(.01,.087,joint)*(.57+.37*brush.r));
+            luminous=pool*water*max(0.,wave-.54)*(1.-lane);
+          }else{
+            float fault=abs(sin(p.x*.41+sin(p.y*.72)+bFar.b*6.+bMid.r*2.));
+            float heat=(1.-smoothstep(.025,.19,fault))*(.8+.22*sin(uTime*2.+p.x));
+            land=vec3(.091,.047,.103)*(.35+1.25*brush.b);
+            trail=vec3(.221,.13,.196)*(.6+.46*wide.g-.34*rut);
+            luminous=vec3(1.45,.144,.009)*heat*(1.-lane);
+          }
+          luminous*=edge*margin*(1.-smoothstep(55.,165.,camDist));
+          ground=mix(ground,mix(mix(original,land,edge),mix(oldTrail,trail,edge),lane),margin);
           roadF=max(roadF,lane);
           shade*=1.-margin;
         }
@@ -364,7 +405,7 @@ export function createPaintedTerrainMaterial(
           uFogDensity
         );
 
-        gl_FragColor = vec4(finalCol, 1.0);
+        gl_FragColor = vec4(finalCol + luminous*(1.-snowAmt), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

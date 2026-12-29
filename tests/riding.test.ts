@@ -1,3 +1,5 @@
+import { roadPoint, roadDistance } from '../src/districts/roads';
+import { Journey } from '../src/districts/journey';
 import { REGRESSION_SEEDS, type WorldSpec } from "../src/types";
 import { describe, expect, it } from 'vitest';
 import { generateWorld, validateWorld } from '../src/world/generate';
@@ -80,4 +82,24 @@ it('lets a bike travel parallel to a close rail but stops a wheel turning into i
   const end = r.resolveMove(x, z, x + 3, z + 2, 0.48, 0);
   expect(end.x).toBeLessThan(x + 0.2);
   expect(end.z).toBeCloseTo(z + 2);
+});
+
+it('can steer from each outer arrival to its seal on the painted route', { timeout: 20000 }, () => {
+  const rider = ride();
+  const journal = new Journey(rider.world, true);
+  for (let id = 1; id <= 6; id++) {
+    const bike = rider.bike;
+    Object.assign(bike, journal.destination(id), { speed: 0, steerAngle: 0 });
+    for (let frame = 0; frame < 60 * 35 && !journal.unlocked(id); frame++) {
+      const radius = Math.hypot(bike.x, bike.z);
+      const goal = roadPoint(id, Math.min(586, radius + 4.2));
+      const delta = Math.atan2(goal.x - bike.x, goal.z - bike.z) - bike.yaw;
+      const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+      const right = Math.max(-1, Math.min(1, -turn * 2.2));
+      rider.stepBicycle(1 / 60, { forward: bike.speed < 6 ? 1 : 0, right });
+      if (frame % 20 === 0) expect(roadDistance(bike.x, bike.z)).toBeLessThan(2.5);
+      journal.update(rider.traveler, 1 / 60);
+    }
+    expect(journal.unlocked(id), 'district ' + id).toBe(true);
+  }
 });

@@ -1,5 +1,6 @@
+import { bearing, routes, roadPoint } from './roads';
 import type { Vec2, WorldSpec } from '../types';
-import { axis, dist, district, isles, realms } from './atlas';
+import { dist, district, isles, realms } from './atlas';
 
 // A separate seed-scoped journal preserves existing saves and share links.
 export class Journey {
@@ -47,8 +48,8 @@ export class Journey {
     if (island && this.unlocked(island.key)) return { x: island.x, z: island.z + 13, yaw: Math.PI };
     if (!site) return null;
     if (!id) return this.world.spawn;
-    const a = axis(id, 1);
-    return { ...site.arrival, yaw: Math.atan2(a.x, a.z) };
+
+    return { ...site.arrival, yaw: bearing(id, routes[id][2]) };
   }
   update(pos: Vec2, dt: number) {
     this.timer = Math.max(0, this.timer - dt);
@@ -92,7 +93,12 @@ export class Journey {
     const site = this.world.dream.districts[i];
     if (!site || (this.target === null && (!here || this.unlocked(i)))) return realms[here].name;
     const d = dist(pos, site.seal);
-    const deg = (Math.atan2(site.seal.x - pos.x, pos.z - site.seal.z) * 180) / Math.PI - heading;
+    const radius = Math.hypot(pos.x, pos.z);
+    // On a winding approach aim down the trail instead of through the scenery.
+    let aim = site.seal;
+    if (i && here === i && radius < 586 && dist(pos, roadPoint(i, radius)) < 14)
+      aim = roadPoint(i, Math.min(586, radius + 14));
+    const deg = (Math.atan2(aim.x - pos.x, pos.z - aim.z) * 180) / Math.PI - heading;
     const arrow = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][(Math.round(deg / 45) + 16) % 8];
     return arrow + ' ' + realms[i].place + ' · ' + Math.round(d) + ' m';
   }

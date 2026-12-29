@@ -93,7 +93,7 @@ const vertexShader = /* glsl */ `
     if(length(xz)>330.){
       road=max(road,1.-smoothstep(2.8,3.75,realmPath(xz)));
       float sector=mod(floor(atan(xz.x,-xz.y)*.95492966+.5)+6.,6.);
-      if(sector==0.||sector==1.||sector==5.)fade*=1.-smoothstep(333.,391.,length(xz));
+      if(sector==0.||sector==1.||sector==4.||sector==5.)fade*=1.-smoothstep(333.,391.,length(xz));
     }
     if (road > 0.32) return;
 

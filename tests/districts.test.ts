@@ -1,3 +1,4 @@
+import { roadPoint, roadDistance, routes } from '../src/districts/roads';
 import { expect, it, vi } from 'vitest';
 import { generateWorld } from '../src/world/generate';
 import { createClearanceIndex } from '../src/world/clearance';
@@ -22,11 +23,17 @@ it('keeps the seven districts, ring road, and seal approaches navigable', { time
       terrain.add(profile(off.x, off.z, seed).toFixed(3));
       expect(w.dream.scenery.some((p) => p.id === id)).toBe(true);
       for (let r = 410; r <= 586; r += 2) {
-        const p = axis(id, r);
+        const p = roadPoint(id, r);
+        expect(roadDistance(p.x, p.z)).toBeLessThan(0.01);
+        for (const side of [-1.9, 1.9]) {
+          const edge = roadPoint(id, r, side);
+          expect(pass(edge.x, edge.z), realms[id].name + ' verge ' + r).toBe(true);
+        }
         expect(pass(p.x, p.z), realms[id].name + ' at ' + r).toBe(true);
       }
     }
     expect(terrain.size).toBe(6);
+    expect(new Set(routes.slice(1).map((r) => r[2])).size).toBe(6);
     for (let i = 0; i < 720; i++) {
       const p = axis(1 + i / 120, ring);
       expect(pass(p.x, p.z)).toBe(true);

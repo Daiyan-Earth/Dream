@@ -162,7 +162,9 @@ export function dreamMaterial(u: PaintUniforms, grain: T.Texture) {
    vec3 N=normalize(mat3(modelMatrix)*normal);
    vec3 paint=color;
    float response=0.;
-   if(effect.y>2.5){
+   if(effect.y>3.5){
+    response=.42*pow(max(0.,sin(point.y*1.47+point.x*.76+uTime*5.2)),3.);
+   }else if(effect.y>2.5){
     response=1.-smoothstep(1.2,6.,length(point.xz-uContact.xy));
     point.y+=.17*sin(uTime*1.54)+.44*response;
    }else if(effect.y>0.5){

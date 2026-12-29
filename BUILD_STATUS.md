@@ -2,11 +2,25 @@
 
 The prototype from milestones 01–08 remains the foundation. The following work extends it on the feature branch. The Enchanted Countryside additions use procedural Three.js geometry, canvas textures and shaders alongside the existing GLB vegetation.
 
+## District routes · iteration 16
+
+Use **M → Travel** with seed 2718. The map and road surface use the same bends as the collision and terrain tests. The compass points along the approach when you are near it. The distance is still measured straight to the seal. Keep the bicycle on the painted trail through the curved sections.
+
+- **Painted Valley** has a working orrery. Watch its moons from the waterfall.
+- **Rimehold** descends through blue ice vaults. Look for a ray gliding between the spires.
+- **Saffron Reach** starts high in the dunes and runs through a fossil skeleton. Watch the eclipse above the gate.
+- **Jade Stair** climbs a stone path through bamboo and hanging lanterns. Look for the koi over the temple.
+- **Rosewake** passes under a canopy of blossom trees. Floating lanterns rise as you approach the seal.
+- **Lumen Fen** follows a painted wooden path between glowing mushrooms and rippling shallows. The harp carries moving pearls.
+- **Cinderfall** winds between vents and ember fields. Fragments of the caldera orbit the beacon.
+
+These effects use the world clock. Lighting changes gradually at district borders and keeps the current time of day. The fen surface and hot fissures are visual treatments on traversable terrain. No new assets, downloads or save format changes are required.
+
 ## Seven Districts · iterations 13–15
 
 The world now spans 1,536 × 1,536 metres. The original village, roads and saves stay in the central district. Six outer districts share a circular road 536 metres from the centre. The border highlands frame the playable area.
 
-Press **M** or tap **Map** to pause and open the north-up map. Select a name and choose **Mark seal** for a compass bearing and straight-line distance. **Travel** brings the bicycle and keeps the current riding mode. Travel is available from the start. Ride or walk through a glowing ring to earn its seal. Each seed keeps its own progress in this browser. A shared preview only saves discoveries when you choose to keep it.
+Press **M** or tap **Map** to pause and open the north-up map. Select a name and choose **Mark seal** for a compass bearing and straight-line distance. **Travel** brings the bicycle and keeps the current riding mode. Travel is available from the start. Ride or walk across the golden circle to earn its seal. Each seed keeps its own progress in this browser. A shared preview only saves discoveries when you choose to keep it.
 
 | District | Landscape | Monument |
 | --- | --- | --- |
