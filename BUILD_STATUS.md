@@ -2,6 +2,33 @@
 
 The prototype from milestones 01–08 remains the foundation. The following work extends it on the feature branch. The Enchanted Countryside additions use procedural Three.js geometry, canvas textures and shaders alongside the existing GLB vegetation.
 
+## The Silver Current · iterations 17–24
+
+Press **M** or tap **Map**. Select a district, then choose **Harbor**. At the pier press **E** or tap **Board**. Hold **W** to follow the river, **S** to reverse, **A/D** to steer across the main channel and **Space** to brake. Touch players can use the stick and Brake. At a named stop press **E** or tap **Land**. The bicycle travels to the landing. The route is a continuous circuit through all seven districts. The side canals and the back of the lake are scenery outside the steering lane.
+
+For a sky crossing, walk inland from the pier to the brass rings and press **E**, or choose **Sky bridge** directly from the map. Walk or hold **Shift** to run to the island. Press **E** or tap **Descend** anywhere on the crossing or island to return to the quay. No seals are needed for the bridges. The two seal rewards still offer instant travel. If you reload during a boat or sky trip, you resume on foot at the last harbor.
+
+| District | Harbor | Floating destination |
+| --- | --- | --- |
+| Painted Valley | Willow Quay | Moonfall |
+| Rimehold | Frosthook | Cloud Spires |
+| Saffron Reach | Amber Caravan | Sun Observatory |
+| Jade Stair | Rainmill | Rain Pavilion |
+| Rosewake | Petal Fair | Sky Village |
+| Lumen Fen | Glowreed | Garden of Stars |
+| Cinderfall | Kiln Wharf | Star Willow |
+
+- **17** adds stepped cliffs, warped ravines, cracked soil and walkable stone passages. The generator leaves room for the existing district roads.
+- **18** adds the river, lake basin, canals, six road crossings, seven piers and a steerable skiff. The painted water uses sky and pigment reflections.
+- **19** adds harbors with regional roof shapes, produce stalls, small fields and residents with daytime routines.
+- **20** connects seven sky destinations with suspended paths. Small crystal satellites drift overhead as scenery. Look up at night for the boat constellation and occasional meteor.
+- **21** adds one memory stone in a vaulted passage behind each market. Walk near the crystal to read it. The district map keeps the text and tally by seed. Shared previews do not overwrite discoveries.
+- **22** adds flocks of cranes and shoals of jumping fish. They reverse course in autumn and react to an approaching player.
+- **23** adds rowing, a travel chart, panniers and a brake light.
+- **24** adds moving shafts of sunlight, passing river squalls, and wind, rain and rowing sounds. Listen with ambience enabled.
+
+The additions use generated Three.js geometry and the existing paint materials. The main geometry and collision coordinates live together in `src/voyage/basin.ts`. Use `src/voyage/ports.ts` to replace the market or waterfront models and `src/voyage/sky.ts` to adjust landings. Run `npm run typecheck`, `npm test -- --maxWorkers=1` and `VITE_BASE_PATH=/Dream/ npm run build` before publishing.
+
 ## District routes · iteration 16
 
 Use **M → Travel** with seed 2718. The map and road surface use the same bends as the collision and terrain tests. The compass points along the approach when you are near it. The distance is still measured straight to the seal. Keep the bicycle on the painted trail through the curved sections.
@@ -49,7 +76,7 @@ Use Node 22 or newer. Run `npm install` and `npm run dev`. Open the local URL pr
 
 ## Enchanted Countryside · Dreamlike Fantasy
 
-Open **Menu → Views** on seed **2718** and choose **Moonfall** for an overview. **Star Willow** shows the garden at dusk, **Moon Gate** looks through the arch in autumn, and **Sky Village** shows the floating roofs in winter. Select **Follow traveler** to restore the previous weather, season and time. The camera moves independently of the traveler. The original Sky Village remains scenery. Two new islands have playable decks.
+Open **Menu → Views** on seed **2718** and choose **Moonfall** for an overview. **Star Willow** shows the garden at dusk, **Moon Gate** looks through the arch in autumn, and **Sky Village** shows the floating roofs in winter. Select **Follow traveler** to restore the previous weather, season and time. The camera moves independently of the traveler. For a walk through Sky Village, select Rosewake and choose **Sky bridge** on the map.
 
 | Art iteration | What to look for |
 | --- | --- |

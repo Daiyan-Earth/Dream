@@ -2,11 +2,27 @@ import { bearing, routes, roadPoint } from './roads';
 import type { Vec2, WorldSpec } from '../types';
 import { dist, district, isles, realms } from './atlas';
 
+import { ports } from '../voyage/basin';
+
+export const inscriptions = [
+  'Grandmother tied a willow twig to the first boat. Every quay grew from a cutting.',
+  'The winter ferryman kept the last warm rain in a blue glass bell.',
+  'A caravan crossed here before there was water. At low tide you can count the hoofprints.',
+  'We carved the canal in one night. The jade carp did the digging.',
+  'The village rose on the day every rose opened at once.',
+  'Follow the reeds at dusk. Each blue flame remembers a missing sailor.',
+  'When the forge went dark, we borrowed an ember from the seventh star.',
+];
+
 // A separate seed-scoped journal preserves existing saves and share links.
 export class Journey {
   open = false;
   target: number | null = null;
   seals = 0;
+  echoes = 0;
+  get echoCount() {
+    return ports.filter(p => this.echoes & (1 << p.id)).length;
+  }
   last = -1;
   timer = 0;
   title = '';
@@ -19,6 +35,7 @@ export class Journey {
     this.key = 'dream:seals:1:' + world.seed;
     if (!preview)
       try {
+        this.echoes = Number(localStorage.getItem(this.key + ':echoes')) & 127;
         this.seals = Number(localStorage.getItem(this.key)) & 127;
       } catch {
         /* memory only */
@@ -27,6 +44,8 @@ export class Journey {
   keep() {
     this.preview = false;
     try {
+      this.echoes |= Number(localStorage.getItem(this.key + ':echoes')) & 127;
+      localStorage.setItem(this.key + ':echoes', String(this.echoes));
       this.seals |= Number(localStorage.getItem(this.key)) & 127;
       localStorage.setItem(this.key, String(this.seals));
     } catch {
@@ -65,6 +84,19 @@ export class Journey {
         this.timer = 3.4;
       }
       this.last = zone;
+    }
+    for (const p of ports) {
+      if ((this.echoes & (1 << p.id)) || dist(pos, p.ruin) > 3.3) continue;
+      this.echoes |= 1 << p.id;
+      if (!this.preview) {
+        try {
+          localStorage.setItem(this.key + ':echoes', String(this.echoes));
+        } catch { /* memory only */ }
+      }
+      this.title = p.name + ' · Memory ' + this.echoCount + '/7';
+      this.detail = inscriptions[p.id];
+      this.timer = 7;
+      return true;
     }
     if (dist(pos, site.seal) < 5) {
       if (this.target === i) this.target = null;

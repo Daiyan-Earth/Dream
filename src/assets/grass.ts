@@ -1,3 +1,4 @@
+import {portGround} from '../voyage/basin';
 import { pathGLSL } from '../districts/trail';
 import { bendGrass, meadowLight } from '../paint/meadowLight';
 import * as THREE from 'three';
@@ -12,7 +13,7 @@ export function grassSurface(world: WorldSpec, terrain: THREE.PlaneGeometry) {
   const data = new Float32Array(p.count * 4);
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = p.getZ(i);
-    let clearance = Math.min(8, world.riverInfoAt(x, z).distToEdge);
+    let clearance = portGround(x,z)?0:Math.min(8, world.riverInfoAt(x, z).distToEdge);
     for (const b of world.buildings) {
       const dx = x - b.x, dz = z - b.z;
       if (Math.abs(dx) > 25 || Math.abs(dz) > 25) continue;

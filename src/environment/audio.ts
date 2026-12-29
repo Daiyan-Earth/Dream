@@ -125,16 +125,20 @@ export class ValleyAudio {
     falls = Infinity,
     daylight = 1,
     winter = false,
+    rowing = false,
+    rain = 0,
   ) {
     if (!this.started || !this.ctx || !this.windGain || !this.riverGain || !this.tireGain || !this.windFilter) {
       return;
     }
     const now = this.ctx.currentTime;
-    this.cascade?.gain.setTargetAtTime(0.19 * Math.max(0, 1 - falls / 43) ** 2, now, 0.28);
+    const splash = rowing ? Math.min(1, speed / 11) * (0.54 + 0.46 * Math.sin(now * 6)) : 0;
+    const spray = rain * (winter ? 0.014 : 0.076) + splash * 0.12;
+    this.cascade?.gain.setTargetAtTime(spray + 0.19 * Math.max(0, 1 - falls / 43) ** 2, now, 0.28);
     const riverProx = Math.max(0, 1 - Math.max(0, riverDistEdge) / 48);
-    this.riverGain.gain.setTargetAtTime(riverProx * riverProx * 0.24, now, 0.15);
+    this.riverGain.gain.setTargetAtTime(riverProx * riverProx * (0.24 + 0.16 * splash), now, 0.15);
 
-    const wTarget = 0.04 + Math.min(0.16, windStrength * 0.09);
+    const wTarget = 0.04 + rain * (0.055 + 0.025 * Math.sin(now * 1.4)) + Math.min(0.16, windStrength * 0.09);
     this.windGain.gain.setTargetAtTime(wTarget, now, 0.25);
     this.windFilter.frequency.setTargetAtTime(210 + windStrength * 180 + daylight * 48 + (winter ? 165 : 0), now, 0.25);
 

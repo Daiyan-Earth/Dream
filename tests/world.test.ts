@@ -1,3 +1,4 @@
+import { ports } from '../src/voyage/basin';
 import { describe, expect, it } from 'vitest';
 import { generateWorld, validateWorld } from '../src/world/generate';
 import { createClearanceIndex } from '../src/world/clearance';
@@ -53,11 +54,17 @@ describe('procedural valley generation', () => {
     }
   });
 
-  it('passes headless validation across 100 consecutive seeds', { timeout: 30000 }, () => {
-    for (let i = 0; i < 100; i++) {
+  // Keep the same 100 worlds and report the affected batch on slower CI runners.
+  it.each([0,10,20,30,40,50,60,70,80,90])('validates ten worlds from sample %i', { timeout: 30000 }, (start) => {
+    for (let i = start; i < start + 10; i++) {
       const seed = i * 97 + 13;
       const world = generateWorld(seed);
       const free = createClearanceIndex(world.colliders);
+      for (const port of ports) {
+        for (const { x, z } of [port.entry, port.lift, port.ruin]) {
+          expect(free(x, z, 0.55) && world.isWalkableWater(x, z), port.name + ' seed ' + seed).toBe(true);
+        }
+      }
       expect(world.colliders.filter(c => c.label === 'terrace_wall')).toHaveLength(world.terraces.length);
       for (const s of world.seats) {
         expect(free(s.x, s.z, 0.1), s.id).toBe(false);

@@ -374,6 +374,18 @@ export function createPaintedTerrainMaterial(
           roadF=max(roadF,lane);
           shade*=1.-margin;
         }
+        // Broken strata on exposed slopes, with narrow branching seams in dry soil.
+        if (radiusWorld > 440.) {
+          float scar = smoothstep(440.,485.,radiusWorld)*(1.-roadF);
+          float layer = sin(vWorldPos.y*2.4 + bFar.g*3. + brush.r);
+          float steep = 1. - smoothstep(.57,.91,N.y);
+          vec3 shale = mix(ground, vec3(.176,.122,.151),.55) * (.89+.21*layer);
+          ground = mix(ground, shale, steep*scar);
+          vec2 fault = p*vec2(.56,.79)+vec2(brush.b,bFar.g)*2.;
+          float seam = min(abs(sin(fault.x+sin(fault.y))),abs(sin(fault.y+sin(fault.x*1.3))));
+          float earth = smoothstep(.49,.68,wide.g)*scar*(1.-smoothstep(31.,88.,camDist));
+          ground *= 1.-earth*(1.-smoothstep(.019,.113,seam))*.51;
+        }
         // Seasonal snow accumulation on upward faces, thinned along worn roads
         float snowUp = smoothstep(0.46, 0.84, N.y);
         float snowPathThin = 1.0 - roadF * 0.58;
@@ -405,6 +417,18 @@ export function createPaintedTerrainMaterial(
           uFogDensity
         );
 
+        // Sample a moving layer of broken clouds along the view ray.
+        vec3 sight = vWorldPos-cameraPosition;
+        float rays = 0.;
+        for (int i=0; i<4; i++) {
+          vec3 pointOnRay = cameraPosition+sight*(.12+.25*float(i));
+          vec2 projection = pointOnRay.xz+uSunDir.xz*(90.-pointOnRay.y)/max(.25,uSunDir.y);
+          float gap = sin(projection.x*.075+uTime*.18)+sin(projection.y*.049-uTime*.08);
+          rays += smoothstep(1.16,1.8,gap)*.25;
+        }
+        float alignment = max(0.,dot(sight/max(camDist,.01),uSunDir));
+        finalCol += uSunColor * rays * (.024+.15*alignment*alignment) * uSunIntensity *
+           smoothstep(7.,54.,camDist)*(1.-smoothstep(122.,310.,camDist));
         gl_FragColor = vec4(finalCol + luminous*(1.-snowAmt), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -1298,6 +1322,26 @@ export function createSkyAuroraMaterial(
         // Night sky: soft painted moon, subtle Milky Way arch & crisp twinkling stars over full upper dome
         float nightMask = 1.0 - smoothstep(0.02, 0.36, uDaylight);
         if (nightMask > 0.01 && h > 0.02) {
+          // Seven lights trace the outline of a little boat above the valley.
+          float spin = uTime*.011;
+          vec2 chart = mat2(cos(spin),sin(spin),-sin(spin),cos(spin))*d.xz/(h+.21);
+          chart.y += 1.02;
+          vec2 prev = vec2(-.49,.03);
+          float glow = 0.;
+          for (int i=0; i<7; i++) {
+            vec2 point = i==0?vec2(-.27,-.14):i==1?vec2(.25,-.14):i==2?vec2(.49,.03):
+                         i==3?vec2(.02,.03):i==4?vec2(.02,.46):i==5?vec2(-.25,.09):vec2(-.49,.03);
+            vec2 ab=point-prev, rel=chart-prev;
+            float line=length(rel-ab*clamp(dot(rel,ab)/dot(ab,ab),0.,1.));
+            glow+=.18*(1.-smoothstep(.001,.006,line))+1.28*exp(-length(rel)*113.);
+            prev=point;
+          }
+          float passTime=mod(uTime,73.);
+          if(passTime<2.8) {
+            vec2 streak=chart-vec2(passTime*1.6-2.25,1.03-passTime*.57);
+            glow+=1.34*exp(-abs(streak.y+streak.x*.35625)*189.)*smoothstep(-.84,.0,streak.x)*(1.-step(.011,streak.x));
+          }
+          sky+=vec3(.65,.91,1.)*nightMask*glow;
           // Subtle diagonal Milky Way wash overhead
           float mwBand = exp(-pow((d.x * 0.68 + d.z * 0.52 - d.y * 0.14) * 2.8, 2.0));
           float mwDetail = 0.65 + 0.35 * texture2D(uBrushTex, d.xz / (h + 0.6) * 0.8).r;

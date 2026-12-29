@@ -97,6 +97,23 @@ export function createTravelerRig(
   coatBody.scale.set(1.08, 1.0, 0.8);
   torso.add(coatBody);
 
+  // A rolled river chart sits in two leather loops across the back of the coat.
+  const chart = new THREE.Group();
+  chart.position.set(0, 0.32, -0.198);
+  chart.rotation.z = -0.33;
+  torso.add(chart);
+  const roll = new THREE.Mesh(track(new THREE.CylinderGeometry(0.058, 0.058, 0.46, 12)), shirtMat);
+  roll.rotation.z = Math.PI / 2;
+  chart.add(roll);
+  for (const side of [-1, 1]) {
+    const strap = new THREE.Mesh(track(new THREE.CylinderGeometry(0.065, 0.065, 0.046, 12)), leatherMat);
+    strap.position.x = side * 0.125;
+    strap.rotation.z = Math.PI / 2;
+    const stud = new THREE.Mesh(track(new THREE.SphereGeometry(0.018, 8, 6)), brassMat);
+    stud.position.set(strap.position.x, 0, -0.063);
+    chart.add(strap, stud);
+  }
+
   // Soft rounded shoulder capelet / yoke draping naturally over the arms
   const yokeGeo = track(new THREE.SphereGeometry(0.24, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.48));
   const yoke = new THREE.Mesh(yokeGeo, coatTrimMat);
@@ -414,7 +431,7 @@ export function createTravelerRig(
       const t = THREE.MathUtils.clamp((0.39 - by) / 0.78, 0, 1);
       const taper = 1.0 - t * 0.28;
       // Smooth S-wave fluttering back and gently downward
-      const reachBack = -t * (0.14 + lift * 0.56);
+      const reachBack = -0.086 * Math.sin(Math.PI * t) - t * (0.14 + lift * 0.56);
       const droopY = -t * (0.48 - lift * 0.34) + Math.sin(t * 4.8 - time * waveFreq) * waveAmp * t * 0.24;
       const swayX = Math.sin(t * 4.2 - time * waveFreq * 0.82) * waveAmp * t * 0.16;
       const edgeCurl = Math.abs(bx) * 0.28 * Math.sin(t * 5.0 - time * waveFreq * 1.1);
@@ -454,7 +471,7 @@ export function createTravelerRig(
     const speed = state.speed;
     const ph = state.stridePhase;
 
-    if (state.mode === 'sitting') {
+    if (state.mode === "sitting" || state.mode==="boat") {
       pelvis.position.set(0, 0.56, 0);
       torso.rotation.set(0.06, 0, 0);
       headGroup.rotation.set(0.04, Math.sin(time * 0.45) * 0.16, 0);
@@ -466,6 +483,14 @@ export function createTravelerRig(
       armL.elbow.rotation.set(-0.68, 0, 0);
       armR.shoulder.rotation.set(-0.58, 0, -0.12);
       armR.elbow.rotation.set(-0.68, 0, 0);
+      if (state.mode === 'boat') {
+        const row = Math.sin(ph);
+        torso.rotation.x = 0.15 + 0.16 * row;
+        headGroup.rotation.x = -0.12 * row;
+        armL.shoulder.rotation.x = armR.shoulder.rotation.x = -0.92 - 0.36 * row;
+        armL.elbow.rotation.x = armR.elbow.rotation.x = -0.67 + 0.35 * row;
+        pelvis.position.y += 0.057 * Math.sin(time * 2.2);
+      }
       animateScarf(-0.18, 0.09, 2.0, time);
       shadow.visible = false;
       return;

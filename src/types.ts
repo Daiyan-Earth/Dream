@@ -1,7 +1,7 @@
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 export type Weather = 'clear' | 'mist' | 'shower' | 'snow';
 export type QualityPreset = 'low' | 'balanced' | 'high';
-export type TravelMode = 'foot' | 'sitting' | 'bike';
+export type TravelMode = 'foot' | 'sitting' | 'bike' | 'boat' | 'sky';
 
 export type LandmarkId =
   | 'lantern_oak'
