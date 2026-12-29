@@ -1,3 +1,4 @@
+import {districtLight} from '../districts/light';
 import { Journey } from '../districts/journey';
 import { oilFinish } from '../paint/finish';
 import { contactSegment } from '../paint/meadowLight';
@@ -240,7 +241,7 @@ export class PaintedValleyEngine {
     const parking = !id && !riding ? this.world.initialBike : {x:bx,z:bz,y:this.world.surfaceHeightAt(bx,bz),yaw};
     this.bike={...this.createEmptyBike(),...parking,mounted:riding};
     this.recenterCamera();
-    if(id) this.camPitch=-.24;
+    if(id) this.camPitch=[0,-.15,.025,-.175,-.095,-.12,-.09,-.24,-.24][id];
     this.camCurTarget.set(x,y+1.45,z);
     this.camCurLook.copy(this.camCurTarget);
     this.camCurPos.set(x-5*Math.sin(yaw),y+1.2,z-5*Math.cos(yaw));
@@ -1600,6 +1601,7 @@ export class PaintedValleyEngine {
     u.uRainAmount.value = this.env.weather === 'shower' || this.env.weather === 'snow' ? 1 : 0;
     u.uLanternLevel.value = this.lighting.lanternLevel;
     u.uAuroraIntensity.value = this.lighting.auroraIntensity;
+    if(!this.activePreset)districtLight(u,this.traveler.x,this.traveler.z);
     const sinY = Math.sin(this.traveler.yaw);
     const cosY = Math.cos(this.traveler.yaw);
     const lanternX = this.traveler.x - cosY * 0.26 + sinY * 0.34;

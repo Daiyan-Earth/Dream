@@ -1,3 +1,4 @@
+import { roadPoint } from '../districts/roads';
 import type { PaintedValleyEngine } from '../game/engine';
 import { realms, isles, ring, axis, district, dist } from '../districts/atlas';
 import { createStream } from '../world/rng';
@@ -68,7 +69,8 @@ function chart(engine: PaintedValleyEngine) {
       '"><circle r="' +
       ring +
       '"/>';
-    for (let i = 1; i <= 6; i++) svg += '<polyline points="' + path([axis(i, 350), axis(i, 615)]) + '"/>';
+    for (let i = 1; i <= 6; i++)
+      svg += '<polyline points="' + path(Array.from({ length: 54 }, (_, k) => roadPoint(i, 350 + 5 * k))) + '"/>';
     svg += '</g>';
   }
   for (const rd of w.roads)

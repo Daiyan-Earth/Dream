@@ -1,3 +1,4 @@
+import { roadPoint } from './roads';
 import * as T from 'three';
 import type { WorldSpec } from '../types';
 import type { PaintUniforms } from '../paint/shaders';
@@ -45,8 +46,7 @@ export function keepers(group: T.Group, w: WorldSpec, u: PaintUniforms, mat: T.M
         if (!root.visible) continue;
         const t = u.uTime.value + id * 3;
         const walk = daylight * (1 + Math.sin(t * 0.163)) * (id ? 6 : 1.2) + 3;
-        const x = seal.x + a.z * 3.1 - a.x * walk,
-          z = seal.z - a.x * 3.1 - a.z * walk;
+        const { x, z } = id ? roadPoint(id, 586 - walk, -2.79) : { x: seal.x - 3.1, z: seal.z + walk };
         root.position.set(x, w.surfaceHeightAt(x, z) + 0.18 + 0.08 * Math.sin(t * 2), z);
         const dx = u.uContact.value.x - x,
           dz = u.uContact.value.y - z;

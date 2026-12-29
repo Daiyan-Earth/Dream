@@ -1,3 +1,4 @@
+import {roadPoint} from '../districts/roads';
 import * as T from 'three';
 import type { QualityPreset, WorldSpec } from '../types';
 import type { PaintUniforms } from '../paint/shaders';
@@ -57,6 +58,13 @@ export function atmosphere(group: T.Group, w: WorldSpec, u: PaintUniforms) {
     mote(a.x + Math.cos(t) * d, a.y + 0.14, a.z + Math.sin(t) * d, 0);
   }
   const homes = [...w.dream.sites, w.spawn, ...w.dream.wild];
+  // Interleave regions so Low retains a sample in every district.
+  for(let j=0;j<620;j++){
+    for(let id=1;id<=6;id++){
+      const pt=roadPoint(id,r.range(445,616),r.range(-13,13));
+      mote(pt.x,w.terrainHeightAt(pt.x,pt.z),pt.z,2+id);
+    }
+  }
   for (let j = 0; j < 65; j++)
     for (const site of homes) {
       const x = site.x + r.range(-8, 8),
@@ -76,7 +84,9 @@ export function atmosphere(group: T.Group, w: WorldSpec, u: PaintUniforms) {
  attribute vec3 params;
  uniform float uTime,uDaylight,uSnowFactor,uRainAmount;
  varying vec4 tint;
+ varying float kind;
  void main(){
+  kind=params.x;
   float t=params.y+uTime*(.41+params.z*.29);
   vec3 p=position;
   float size;
@@ -89,10 +99,33 @@ export function atmosphere(group: T.Group, w: WorldSpec, u: PaintUniforms) {
    p+=vec3(sin(t),sin(t*2.)*.42,cos(t*.7));
    tint=vec4(mix(vec3(1.,.76,.22),vec3(.27,.95,1.),uSnowFactor),(.56+.42*sin(4.*t))*(1.-uDaylight*.91)*(1.-.7*uRainAmount));
    size=.176;
-  }else{
+  }else if(params.x<2.5){
    p.x+=sin(t*.3)*4.;
    tint=vec4(.49,.54,1.,(.037+.016*sin(t))*(1.-.68*uDaylight));
    size=9.;
+  }else{
+   float a=fract(params.y+uTime*(.076+.075*params.z));
+   float fade=sin(a*3.14159);
+   p.xz+=vec2(sin(t),cos(t*.63))*(.6+params.z*1.4);
+   if(params.x<3.5){
+     p.y+=10.*(1.-a);
+     tint=vec4(.73,.96,1.,fade); size=.123;
+   }else if(params.x<4.5){
+     p.x+=a*10.;p.y+=.32+fade*params.z*3.;
+     tint=vec4(1.,.48,.053,.18*fade); size=.7;
+   }else if(params.x<5.5){
+     p.y+=10.*(1.-fract(a*3.));
+     tint=vec4(.41,.92,1.,.58*fade); size=.15;
+   }else if(params.x<6.5){
+     p.y+=7.*(1.-a);p.z+=sin(t*.72)*2.;
+     tint=vec4(1.,.23,.49,.96*fade); size=.29;
+   }else if(params.x<7.5){
+     p.y+=a*5.;
+     tint=vec4(.13,1.,.85,fade*(.68+.32*sin(t*4.)));size=.29;
+   }else{
+     p.y+=a*9.;
+     tint=vec4(1.,.17,.012,fade);size=.21;
+   }
   }
   vec4 eye=modelViewMatrix*vec4(p,1.);
   tint.a*=smoothstep(1.,3.,-eye.z)*(1.-smoothstep(32.,91.,-eye.z));
@@ -101,11 +134,17 @@ export function atmosphere(group: T.Group, w: WorldSpec, u: PaintUniforms) {
  }`,
     fragmentShader: `
  varying vec4 tint;
+ varying float kind;
  void main(){
   vec2 p=gl_PointCoord*2.-1.;
+  if(kind==5.)p.x*=6.;
+  if(kind==6.){
+    p=mat2(.8,-.6,.6,.8)*p;
+    p.x*=1.9;
+  }
   float r=dot(p,p);
   if(r>1.)discard;
-  gl_FragColor=vec4(tint.rgb,tint.a*pow(1.-r,3.));
+  gl_FragColor=vec4(tint.rgb,tint.a*pow(1.-r,(kind==6.||kind==3.)?.48:3.));
   #include <colorspace_fragment>
  }`,
   });

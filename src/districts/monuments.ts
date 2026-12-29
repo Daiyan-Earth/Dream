@@ -1,7 +1,8 @@
+import { landscapes } from './landscapes';
 import type { WorldSpec } from '../types';
 import { Paint, V, TAU, brass, sea, cream, bark, light, moss } from '../dream/paint';
 import type { Patch } from '../dream/gardens';
-import { axis, waystones, isles, realms, type Scenery, type DistrictSite } from './atlas';
+import { isles, realms, type Scenery, type DistrictSite } from './atlas';
 import { createStream } from '../world/rng';
 
 // Landmarks have local right, up and forward coordinates. +Z always faces
@@ -197,9 +198,6 @@ function monument(w: WorldSpec, s: DistrictSite) {
   }
   return p;
 }
-function stoneColor(id: number) {
-  return id === 2 ? 0xa1533b : id === 1 ? 0x58819b : 0x3c384a;
-}
 function grove(p: Paint, q: Scenery, y: number) {
   const { id, x, z, size: h, variant: v } = q;
   const g = realms[id].gem;
@@ -277,97 +275,7 @@ export function monuments(w: WorldSpec, add: Patch) {
       { x, z } = s.seal,
       y = w.surfaceHeightAt(x, z),
       gem = realms[s.id].gem;
-    if (s.id) {
-      const verge = new Paint(),
-        rng = createStream(1, w.seed, 'verge ' + s.id);
-      for (const q of waystones(s.id)) {
-        const h = w.terrainHeightAt(q.x, q.z);
-        verge.put('stem', q.x, h + 0.61, q.z, 0.43, 1.48, 0.43, stoneColor(s.id));
-        verge.put('pillar', q.x, h + 1.31, q.z, 0.37, 0.12, 0.37, brass);
-        verge.put('shard', q.x, h + 1.83, q.z, 0.21, 0.42, 0.21, gem, 1.48, 3);
-      }
-      const unit = axis(s.id, 1);
-      for (let j = 0; j < 85; j++) {
-        const d = rng.range(479, 583);
-        if (Math.abs(d - 536) < 6) continue;
-        const side = (j % 2 ? 1 : -1) * rng.range(4, 7);
-        for (let k = 0; k < 6; k++) {
-          const bx = unit.x * d + unit.z * side + rng.range(-0.8, 0.8);
-          const bz = unit.z * d - unit.x * side + rng.range(-0.8, 0.8);
-          const by = w.terrainHeightAt(bx, bz),
-            size = rng.range(0.11, 0.42);
-          if (s.id === 3 || s.id === 4 || s.id === 5) {
-            verge.put(
-              'dab',
-              bx,
-              by + size * 0.47,
-              bz,
-              size,
-              size * 0.8,
-              size * 0.73,
-              k % 2 ? moss : sea,
-              0,
-              2,
-              0,
-              d,
-              0.4,
-            );
-            verge.put(
-              'dab',
-              bx,
-              by + size,
-              bz,
-              size * 0.45,
-              size * 0.39,
-              size * 0.45,
-              k % 3 ? gem : cream,
-              0.48,
-              1,
-            );
-          } else {
-            verge.put(
-              'dab',
-              bx,
-              by,
-              bz,
-              size * 1.28,
-              size,
-              size,
-              k % 2 ? stoneColor(s.id) : realms[s.id].ground,
-              0,
-              0,
-              0.4,
-              d,
-            );
-            if (k % 3 === 0)
-              verge.put(
-                'shard',
-                bx,
-                by + size,
-                bz,
-                size * 0.39,
-                size * 1.46,
-                size * 0.44,
-                gem,
-                0.89,
-                0,
-                0,
-                d,
-                0.26,
-              );
-          }
-        }
-      }
-      add(verge, 'verge/' + s.id, 125);
-      const a = axis(s.id, 4.5);
-      for (const k of [-1, 1]) {
-        const u = x + a.z * k,
-          v = z - a.x * k;
-        p.put('stem', u, y + 2, v, 0.62, 5, 0.62, sea);
-        p.put('shard', u, y + 5.2, v, 0.69, 1.43, 0.69, gem, 1.61, 3);
-      }
-      p.put('hoop', x, y + 4.62, z, 4.69, 4.69, 4.69, gem, 0.83, 0, 0, (-(s.id - 1) * Math.PI) / 3);
-    }
+    if (s.id) landscapes(w, s.id, add);
     p.put('hoop', x, y + 0.14, z, 2.72, 2.72, 1.1, brass, 0.95, 0, Math.PI / 2);
     add(p, 'seal/' + s.id, 245);
   }
